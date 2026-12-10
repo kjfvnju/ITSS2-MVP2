@@ -1,0 +1,116 @@
+import 'package:flutter/material.dart';
+
+import '../../core/api.dart';
+import '../../core/format.dart';
+import '../../core/store.dart';
+import '../../core/theme.dart';
+
+/// Một dòng giao dịch, dùng chung cho Dashboard và Lịch sử
+class TxTile extends StatelessWidget {
+  const TxTile({super.key, required this.tx, this.onTap});
+  final Json tx;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final income = tx['direction'] == 'in';
+    final pending = !income && tx['category_confirmed'] != true;
+    final id = tx['category_id'];
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      leading: Text(store.categoryIcon(id), style: const TextStyle(fontSize: 24)),
+      title: Text(tx['note'] ?? tx['raw_content'] ?? store.categoryName(id), maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+          '${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)}'
+          '${tx['source'] == 'sepay' || tx['source'] == 'email' ? ' · 🏦 ngân hàng' : ''}',
+          style: pending ? const TextStyle(color: attention) : null),
+      trailing: Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: income ? const TextStyle(color: good) : null),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Sửa nhóm / ghi chú / xoá một giao dịch. Lưu xong Dashboard tự tải lại.
+Future<void> showEditSheet(BuildContext context, Json tx) async {
+  final changed = await showModalBottomSheet<bool>(
+      context: context, isScrollControlled: true, builder: (_) => _EditSheet(tx: tx));
+  if (changed == true) await store.refresh();
+}
+
+class _EditSheet extends StatefulWidget {
+  const _EditSheet({required this.tx});
+  final Json tx;
+
+  @override
+  State<_EditSheet> createState() => _EditSheetState();
+}
+
+class _EditSheetState extends State<_EditSheet> {
+  late int? _category = widget.tx['category_id'];
+  late final _note = TextEditingController(text: widget.tx['note']);
+  String? _error;
+
+  Future<void> _run(Future<void> Function() action) async {
+    try {
+      await action();
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _save() => _run(() => api('PATCH', '/api/transactions/${widget.tx['id']}', {
+        'category_id': _category,
+        'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
+      }));
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Xoá khoản này?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Thôi')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Xoá')),
+        ],
+      ),
+    );
+    if (ok == true) await _run(() => api('DELETE', '/api/transactions/${widget.tx['id']}'));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tx = widget.tx;
+    final income = tx['direction'] == 'in';
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: Theme.of(context).textTheme.headlineSmall),
+          Text('${shortTime(tx['occurred_at'])}${tx['raw_content'] != null ? ' · ${tx['raw_content']}' : ''}'),
+          const SizedBox(height: 12),
+          if (!income) ...[
+            const Text('Khoản này thuộc nhóm nào?'),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final c in store.spendCategories)
+                ChoiceChip(
+                  label: Text('${c['icon']} ${c['name_vi']}'),
+                  selected: _category == c['id'],
+                  onSelected: (_) => setState(() => _category = c['id']),
+                ),
+            ]),
+          ],
+          TextField(controller: _note, decoration: const InputDecoration(labelText: 'Ghi chú')),
+          if (_error != null)
+            Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: _save, child: const Text('Lưu')),
+          TextButton(onPressed: _delete, child: const Text('Xoá khoản này')),
+        ]),
+      ),
+    );
+  }
+}

@@ -1,0 +1,493 @@
+import type { FastifyInstance } from "fastify";
+import { db } from "./db.ts";
+import { requireUser, type User } from "./auth.ts";
+import { emit } from "./events.ts";
+import {
+  TZ, computeSummary, daysInMonth, daysLeft, monthOf, quickCheck, shouldSuggest, vnToday, weeklyReview, type BudgetRow,
+} from "./budget.ts";
+import { KEYWORDS, classify, learnPattern, type Rule } from "./classify.ts";
+
+const TX_COLS =
+  "id, source, wallet, direction, amount, occurred_at, raw_content, counterparty, category_id, category_confirmed, note";
+const NOT_FOUND = { error: "not_found", message: "Không tìm thấy." };
+const idParam = { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } };
+const monthQuery = { type: "object", properties: { month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$" } } };
+const money = { type: "integer", minimum: 0, maximum: 1_000_000_000_000 };
+
+// "2026-11" → "2026-11-01"; không truyền → tháng hiện tại theo giờ VN
+const monthStart = (m?: string) => `${m ?? monthOf(vnToday())}-01`;
+
+const catIds = new Map<string, number>();
+export async function categoryId(code: string): Promise<number> {
+  if (!catIds.size) for (const r of (await db.query("select id, code from categories")).rows) catIds.set(r.code, r.id);
+  return catIds.get(code)!;
+}
+
+let dict: Rule[] | null = null;
+export async function classifyFor(userId: string, text: string): Promise<number | null> {
+  if (!dict) {
+    const d: Rule[] = [];
+    for (const [code, patterns] of Object.entries(KEYWORDS)) {
+      const id = await categoryId(code);
+      for (const pattern of patterns) d.push({ pattern, category_id: id });
+    }
+    dict = d;
+  }
+  const rules = await db.query("select pattern, category_id from merchant_rules where user_id = $1", [userId]);
+  return classify(text, rules.rows, dict);
+}
+
+// Tiền vào → "Tiền vào"; khoản chi → tự phân loại, không khớp thì "Khác" + chờ người dùng chọn (spec 9.1)
+export async function categorize(userId: string, direction: "in" | "out", text: string) {
+  const found = direction === "in" ? await categoryId("income") : await classifyFor(userId, text);
+  return { category_id: found ?? (await categoryId("other")), category_confirmed: found !== null };
+}
+
+// Không tính vào chi/thu: chuyển giữa tài khoản của mình (luôn), nạp ví (khi user bật exclude_topup)
+const NOT_SELF = `category_id is distinct from (select id from categories where code = 'self_transfer')`;
+const TOPUP_FILTER = `t.${NOT_SELF}
+  and not ($2::boolean and t.category_id is not distinct from (select id from categories where code = 'topup'))`;
+
+// Số liệu Dashboard (spec 9.2), dùng chung cho /api/summary, Đánh giá nhanh và gợi ý sau mỗi khoản chi
+async function getSummary(u: User) {
+  const today = vnToday();
+  const month = monthStart();
+  const [budgets, spent, week, pending] = await Promise.all([
+    db.query("select category_id, amount, is_essential from budgets where user_id = $1 and month = $2", [u.id, month]),
+    db.query(
+      `select t.category_id, sum(t.amount)::bigint as spent from transactions t
+       where t.user_id = $1 and t.direction = 'out' and ${TOPUP_FILTER}
+         and t.occurred_at >= $3::date::timestamp at time zone '${TZ}'
+         and t.occurred_at < ($3::date + interval '1 month')::timestamp at time zone '${TZ}'
+       group by t.category_id`,
+      [u.id, u.exclude_topup, month],
+    ),
+    db.query(
+      `select t.category_id, sum(t.amount)::bigint as spent from transactions t
+       where t.user_id = $1 and t.direction = 'out' and ${TOPUP_FILTER}
+         and t.occurred_at >= date_trunc('week', now() at time zone '${TZ}') at time zone '${TZ}'
+       group by t.category_id`,
+      [u.id, u.exclude_topup],
+    ),
+    db.query(
+      "select count(*)::int as n from transactions where user_id = $1 and direction = 'out' and not category_confirmed",
+      [u.id],
+    ),
+  ]);
+  const toMap = (rows: { category_id: number | null; spent: number }[]) =>
+    new Map<number | null, number>(rows.map((r) => [r.category_id, r.spent]));
+  const weekMap = toMap(week.rows);
+  return {
+    month: monthOf(today),
+    ...computeSummary(budgets.rows as BudgetRow[], toMap(spent.rows), daysLeft(today, u.monthly_income_day),
+      weekMap, 7 / daysInMonth(today.y, today.m)),
+    spent_week: [...weekMap.values()].reduce((a, b) => a + b, 0),
+    pending_count: pending.rows[0].n as number,
+  };
+}
+
+export type NewTx = {
+  source: "manual" | "demo" | "sepay" | "email"; direction: "in" | "out"; amount: number; category_id: number;
+  category_confirmed: boolean; wallet?: string | null; external_id?: string | null;
+  raw_content?: string | null; note?: string | null; occurred_at?: string | null;
+  bank_account_id?: string | null; counterparty?: string | null; balance_after?: number | null;
+};
+
+// Chung cho nhập tay, demo, webhook SePay và email → demo giống hệt giao dịch thật.
+// Trả null nếu giao dịch ngân hàng đã có (webhook gửi lại).
+export async function addTx(u: User, t: NewTx) {
+  const { rows } = await db.query(
+    `insert into transactions (user_id, source, wallet, external_id, direction, amount, occurred_at,
+       raw_content, category_id, category_confirmed, note, bank_account_id, counterparty, balance_after)
+     values ($1, $2, $3, $4, $5, $6, coalesce($7::timestamptz, now()), $8, $9, $10, $11, $12, $13, $14)
+     on conflict (source, external_id) do nothing
+     returning ${TX_COLS}`,
+    [u.id, t.source, t.wallet ?? null, t.external_id ?? null, t.direction, t.amount, t.occurred_at ?? null,
+     t.raw_content ?? null, t.category_id, t.category_confirmed, t.note ?? null,
+     t.bank_account_id ?? null, t.counterparty ?? null, t.balance_after ?? null],
+  );
+  let tx = rows[0];
+  if (!tx) return null;
+  const self = await categoryId("self_transfer");
+  if (t.bank_account_id) {
+    // Chuyển giữa 2 tài khoản đã liên kết của mình (VCB → MB): khoản ngược chiều, cùng số tiền, lệch ≤ 15 phút
+    // → cả hai thành self_transfer, không tính chi/thu. MB hay VCB báo về trước cũng ghép được.
+    // Khoản kia có thể đã là self_transfer (email VCB cùng tên người chuyển/hưởng) → vẫn ghép.
+    // ponytail: ghép theo số tiền + thời gian, có thể nhầm nếu đúng lúc có khoản vào/ra cùng số tiền với người khác
+    // → người dùng tự đổi nhóm. Cần chính xác hơn thì so thêm số tài khoản người hưởng.
+    const paired = await db.query(
+      `with peer as (
+         update transactions set category_id = $1, category_confirmed = true
+         where id = (
+           select id from transactions
+           where user_id = $2 and bank_account_id is not null and bank_account_id <> $3
+             and direction <> $4 and amount = $5
+             and abs(extract(epoch from occurred_at - $6::timestamptz)) <= 900
+           order by abs(extract(epoch from occurred_at - $6::timestamptz)) limit 1)
+         returning id)
+       update transactions set category_id = $1, category_confirmed = true
+       where id = $7 and exists (select 1 from peer)
+       returning ${TX_COLS}`,
+      [self, u.id, t.bank_account_id, tx.direction, tx.amount, tx.occurred_at, tx.id],
+    );
+    if (paired.rows[0]) tx = paired.rows[0];
+  }
+  emit(u.id, "transaction.created", tx);
+  if (tx.direction === "out" && tx.category_id !== self) {
+    // Khoản chi lớn / bất thường / vừa làm vượt ngân sách → gợi ý Đánh giá nhanh (spec 9.3)
+    const [s, avg] = await Promise.all([
+      getSummary(u),
+      db.query(
+        `select avg(amount)::float8 as avg, count(*)::int as n from transactions
+         where user_id = $1 and direction = 'out' and id <> $2 and ${NOT_SELF}`,
+        [u.id, tx.id],
+      ),
+    ]);
+    const counted = !(u.exclude_topup && tx.category_id === (await categoryId("topup")));
+    const reason = shouldSuggest(tx.amount, s, avg.rows[0].avg, avg.rows[0].n, counted);
+    if (reason) emit(u.id, "quick_check.suggested", { reason, transaction_id: tx.id });
+  }
+  return tx;
+}
+
+// Người dùng tự chọn nhóm → học quy tắc, lần sau giao dịch tương tự tự vào nhóm này (spec 9.1)
+async function learn(userId: string, text: string | null, categoryId: number) {
+  const pattern = learnPattern(text);
+  if (pattern)
+    await db.query(
+      `insert into merchant_rules (user_id, pattern, category_id) values ($1, $2, $3)
+       on conflict (user_id, pattern) do update set category_id = excluded.category_id, hits = merchant_rules.hits + 1`,
+      [userId, pattern, categoryId],
+    );
+}
+
+export async function moneyRoutes(app: FastifyInstance) {
+  app.addHook("preHandler", requireUser); // mọi route trong file này cần đăng nhập
+  const uid = (req: { user: User | null }) => req.user!.id;
+
+  app.get("/api/categories", async () =>
+    (await db.query("select id, code, name_vi, icon, default_essential from categories order by id")).rows);
+
+  // ===== Ngân sách =====
+  app.get<{ Querystring: { month?: string } }>("/api/budgets", { schema: { querystring: monthQuery } }, async (req) =>
+    (await db.query(
+      "select category_id, amount, is_essential from budgets where user_id = $1 and month = $2 order by category_id nulls first",
+      [uid(req), monthStart(req.query.month)],
+    )).rows);
+
+  app.put<{
+    Querystring: { month?: string };
+    Body: { total: number; categories: { category_id: number; amount: number; is_essential: boolean }[] };
+  }>("/api/budgets", {
+    schema: {
+      querystring: monthQuery,
+      body: {
+        type: "object", required: ["total", "categories"],
+        properties: {
+          total: money,
+          categories: {
+            type: "array", maxItems: 50,
+            items: {
+              type: "object", required: ["category_id", "amount", "is_essential"],
+              properties: { category_id: { type: "integer" }, amount: money, is_essential: { type: "boolean" } },
+            },
+          },
+        },
+      },
+    },
+  }, async (req) => {
+    const rows = [{ category_id: null, amount: req.body.total, is_essential: false }, ...req.body.categories];
+    const c = await db.connect();
+    try { // thay toàn bộ ngân sách của tháng trong 1 transaction
+      await c.query("begin");
+      await c.query("delete from budgets where user_id = $1 and month = $2", [uid(req), monthStart(req.query.month)]);
+      await c.query(
+        `insert into budgets (user_id, month, category_id, amount, is_essential)
+         select $1, $2, x.category_id, x.amount, x.is_essential
+         from jsonb_to_recordset($3::jsonb) as x(category_id int, amount bigint, is_essential boolean)`,
+        [uid(req), monthStart(req.query.month), JSON.stringify(rows)],
+      );
+      await c.query("commit");
+    } catch (e) {
+      await c.query("rollback");
+      throw e;
+    } finally {
+      c.release();
+    }
+    return { ok: true };
+  });
+
+  // Chuyển hạn mức giữa 2 nhóm trong tháng (tổng ngân sách giữ nguyên)
+  app.post<{ Querystring: { month?: string }; Body: { from: number; to: number; amount: number } }>("/api/budgets/transfer", {
+    schema: {
+      querystring: monthQuery,
+      body: {
+        type: "object", required: ["from", "to", "amount"], additionalProperties: false,
+        properties: { from: { type: "integer" }, to: { type: "integer" }, amount: { ...money, minimum: 1 } },
+      },
+    },
+  }, async (req, reply) => {
+    const { from, to, amount } = req.body;
+    if (from === to) return reply.code(400).send({ error: "same_category", message: "Chọn hai nhóm khác nhau nhé." });
+    const month = monthStart(req.query.month);
+    const c = await db.connect();
+    try {
+      await c.query("begin");
+      const { rowCount } = await c.query(
+        "update budgets set amount = amount - $4 where user_id = $1 and month = $2 and category_id = $3 and amount >= $4",
+        [uid(req), month, from, amount],
+      );
+      if (!rowCount) {
+        await c.query("rollback");
+        return reply.code(400).send({ error: "not_enough", message: "Nhóm này không còn đủ hạn mức để chuyển." });
+      }
+      await c.query(
+        `insert into budgets (user_id, month, category_id, amount, is_essential)
+         values ($1, $2, $3, $4, coalesce((select default_essential from categories where id = $3), false))
+         on conflict (user_id, month, category_id) do update set amount = budgets.amount + excluded.amount`,
+        [uid(req), month, to, amount],
+      );
+      await c.query("commit");
+    } catch (e) {
+      await c.query("rollback");
+      throw e;
+    } finally {
+      c.release();
+    }
+    return { ok: true };
+  });
+
+  // Khoản thu không cố định (làm thêm, gia đình gửi thêm…) → cộng vào ngân sách tháng, và vào một nhóm nếu chọn
+  app.post<{ Body: { amount: number; category_id?: number | null } }>("/api/budgets/add", {
+    schema: {
+      body: {
+        type: "object", required: ["amount"], additionalProperties: false,
+        properties: { amount: { ...money, minimum: 1 }, category_id: { type: ["integer", "null"] } },
+      },
+    },
+  }, async (req) => {
+    const rows = [null, ...(req.body.category_id != null ? [req.body.category_id] : [])];
+    await db.query(
+      `insert into budgets (user_id, month, category_id, amount, is_essential)
+       select $1, $2, x.id, $3, coalesce(c.default_essential, false)
+       from unnest($4::int[]) as x(id) left join categories c on c.id = x.id
+       on conflict (user_id, month, category_id) do update set amount = budgets.amount + excluded.amount`,
+      [uid(req), monthStart(), req.body.amount, rows],
+    );
+    return { ok: true };
+  });
+
+  // ===== Giao dịch =====
+  // Bộ lọc dùng chung cho danh sách và tổng tiền: từ ngày / đến ngày (giờ VN), nhóm, chưa rõ nhóm
+  type TxFilter = { from?: string; to?: string; category_id?: number; pending?: boolean };
+  const filterProps = {
+    from: { type: "string", format: "date" },
+    to: { type: "string", format: "date" },             // không gồm ngày này
+    category_id: { type: "integer" },
+    pending: { type: "boolean" },                       // chỉ khoản chi chưa rõ nhóm
+  };
+  const FILTER = `user_id = $1
+    and ($2::date is null or occurred_at >= $2::date::timestamp at time zone '${TZ}')
+    and ($3::date is null or occurred_at < $3::date::timestamp at time zone '${TZ}')
+    and ($4::int is null or category_id = $4)
+    and (not $5 or (direction = 'out' and not category_confirmed))`;
+  const filterArgs = (u: string, q: TxFilter) =>
+    [u, q.from ?? null, q.to ?? null, q.category_id ?? null, q.pending ?? false];
+
+  app.get<{ Querystring: TxFilter & { before?: string; limit: number } }>("/api/transactions", {
+    schema: {
+      querystring: {
+        type: "object",
+        properties: {
+          ...filterProps,
+          before: { type: "string", format: "date-time" },   // con trỏ phân trang = occurred_at dòng cuối
+          limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+        },
+      },
+    },
+  }, async (req) => {
+    const q = req.query;
+    // ponytail: con trỏ chỉ theo occurred_at, 2 giao dịch trùng đúng thời điểm ở mép trang có thể bị sót
+    return (await db.query(
+      `select ${TX_COLS} from transactions
+       where ${FILTER} and ($6::timestamptz is null or occurred_at < $6)
+       order by occurred_at desc limit $7`,
+      [...filterArgs(uid(req), q), q.before ?? null, q.limit],
+    )).rows;
+  });
+
+  // Tổng tiền của bộ lọc (vd tổng chi nhóm Ăn uống tháng này) cho màn hình Lịch sử
+  app.get<{ Querystring: TxFilter }>("/api/transactions/sum", {
+    schema: { querystring: { type: "object", properties: filterProps } },
+  }, async (req) =>
+    (await db.query(
+      `select coalesce(sum(amount) filter (where direction = 'out'), 0)::bigint as total_out,
+              coalesce(sum(amount) filter (where direction = 'in'), 0)::bigint as total_in,
+              count(*)::int as count
+       from transactions where ${FILTER}`,
+      filterArgs(uid(req), req.query),
+    )).rows[0]);
+
+  // Gợi ý nhóm khi đang gõ ghi chú ở form nhập nhanh. null = chưa đoán được
+  app.get<{ Querystring: { text: string; direction: "in" | "out" } }>("/api/classify", {
+    schema: {
+      querystring: {
+        type: "object", required: ["text"],
+        properties: { text: { type: "string", maxLength: 200 }, direction: { enum: ["in", "out"], default: "out" } },
+      },
+    },
+  }, async (req) => ({
+    category_id: req.query.direction === "in" ? await categoryId("income") : await classifyFor(uid(req), req.query.text),
+  }));
+
+  app.post<{ Body: { direction: "in" | "out"; amount: number; category_id?: number; wallet: string; note?: string; occurred_at?: string } }>(
+    "/api/transactions", {
+      schema: {
+        body: {
+          type: "object", required: ["amount"], additionalProperties: false,
+          properties: {
+            direction: { enum: ["in", "out"], default: "out" },
+            amount: { ...money, minimum: 1 },
+            category_id: { type: "integer" },               // không gửi → tự phân loại theo ghi chú
+            wallet: { enum: ["cash", "momo", "zalopay", "other"], default: "cash" },
+            note: { type: "string", maxLength: 200 },
+            occurred_at: { type: "string", format: "date-time" },
+          },
+        },
+      },
+    }, async (req, reply) => {
+      const b = req.body; // source luôn là 'manual': client không giả được giao dịch ngân hàng
+      const auto = await categorize(uid(req), b.direction, b.note ?? "");
+      const picked = b.category_id;
+      // Người dùng chọn nhóm khác với gợi ý → nhớ ghi chú này cho lần sau (spec 9.1)
+      if (picked != null && b.direction === "out" && picked !== auto.category_id) await learn(uid(req), b.note ?? null, picked);
+      return reply.code(201).send(await addTx(req.user!, {
+        ...b, source: "manual", ...(picked == null ? auto : { category_id: picked, category_confirmed: true }),
+      }));
+    });
+
+  app.patch<{ Params: { id: string }; Body: { category_id?: number; note?: string | null } }>("/api/transactions/:id", {
+    schema: {
+      params: idParam,
+      body: {
+        type: "object", additionalProperties: false, minProperties: 1,
+        properties: { category_id: { type: "integer" }, note: { type: ["string", "null"], maxLength: 200 } },
+      },
+    },
+  }, async (req, reply) => {
+    const b = req.body;
+    const { rows } = await db.query(
+      `update transactions set
+         category_id = coalesce($3, category_id),
+         category_confirmed = category_confirmed or $3 is not null,
+         note = case when $4 then $5 else note end
+       where id = $1 and user_id = $2 returning ${TX_COLS}`,
+      [req.params.id, uid(req), b.category_id ?? null, "note" in b, b.note ?? null],
+    );
+    if (!rows[0]) return reply.code(404).send(NOT_FOUND);
+    // Người dùng tự chọn nhóm → học quy tắc, lần sau giao dịch tương tự tự vào nhóm này (spec 9.1)
+    if (b.category_id != null) await learn(uid(req), rows[0].counterparty ?? rows[0].raw_content ?? rows[0].note, b.category_id);
+    return rows[0];
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/transactions/:id", { schema: { params: idParam } }, async (req, reply) => {
+    const { rowCount } = await db.query("delete from transactions where id = $1 and user_id = $2", [req.params.id, uid(req)]);
+    return rowCount ? { ok: true } : reply.code(404).send(NOT_FOUND);
+  });
+
+  app.delete("/api/transactions", async (req) => {
+    const { rowCount } = await db.query("delete from transactions where user_id = $1", [uid(req)]);
+    return { deleted: rowCount };
+  });
+
+  // ===== Tổng hợp cho Dashboard (spec 9.2) =====
+  app.get("/api/summary", async (req) => getSummary(req.user!));
+
+  // ===== Biểu đồ: chi theo nhóm và theo ngày của tuần / tháng này, so với kỳ trước (spec 11.4) =====
+  app.get<{ Querystring: { period: "week" | "month" } }>("/api/stats", {
+    schema: { querystring: { type: "object", properties: { period: { enum: ["week", "month"], default: "month" } } } },
+  }, async (req) => {
+    const u = req.user!, p = req.query.period;
+    const START = `date_trunc($3, now() at time zone '${TZ}')`;
+    // ponytail: so với cả kỳ trước (không cắt theo số ngày đã trôi qua). Cần so "cùng thời điểm" thì cắt prev theo now() − 1 kỳ.
+    const [range, cats, days] = await Promise.all([
+      db.query(`select ${START.replace("$3", "$1")}::date::text as start,
+                       (${START.replace("$3", "$1")} - ('1 ' || $1)::interval)::date::text as prev_start`, [p]),
+      db.query(
+        `select t.category_id,
+                coalesce(sum(t.amount) filter (where t.occurred_at >= ${START} at time zone '${TZ}'), 0)::bigint as spent,
+                coalesce(sum(t.amount) filter (where t.occurred_at < ${START} at time zone '${TZ}'), 0)::bigint as prev
+         from transactions t
+         where t.user_id = $1 and t.direction = 'out' and ${TOPUP_FILTER}
+           and t.occurred_at >= (${START} - ('1 ' || $3)::interval) at time zone '${TZ}'
+         group by t.category_id order by spent desc`,
+        [u.id, u.exclude_topup, p],
+      ),
+      db.query(
+        `select (t.occurred_at at time zone '${TZ}')::date::text as day, sum(t.amount)::bigint as spent
+         from transactions t
+         where t.user_id = $1 and t.direction = 'out' and ${TOPUP_FILTER}
+           and t.occurred_at >= ${START} at time zone '${TZ}'
+         group by 1 order by 1`,
+        [u.id, u.exclude_topup, p],
+      ),
+    ]);
+    const sum = (k: "spent" | "prev") => cats.rows.reduce((a, r) => a + r[k], 0);
+    return {
+      period: p, ...range.rows[0], total: sum("spent"), prev_total: sum("prev"),
+      by_category: cats.rows, by_day: days.rows,
+    };
+  });
+
+  // ===== Đánh giá nhanh (spec 9.3) =====
+  app.get("/api/quick-check", async (req) => {
+    const u = req.user!;
+    const [s, bal, inc] = await Promise.all([
+      getSummary(u),
+      // Số dư = tổng số dư mới nhất của từng tài khoản còn liên kết (MB + VCB), null nếu chưa có
+      db.query(
+        `select sum(b)::bigint as balance_after from (
+           select distinct on (t.bank_account_id) t.balance_after as b from transactions t
+           join bank_accounts a on a.id = t.bank_account_id and a.status = 'active'
+           where t.user_id = $1 and t.balance_after is not null
+           order by t.bank_account_id, t.occurred_at desc) x`,
+        [u.id],
+      ),
+      db.query(
+        `select coalesce(sum(amount), 0)::bigint as v from transactions
+         where user_id = $1 and direction = 'in' and ${NOT_SELF}
+           and occurred_at >= $2::date::timestamp at time zone '${TZ}'`,
+        [u.id, monthStart()],
+      ),
+    ]);
+    return quickCheck(s, bal.rows[0]?.balance_after ?? null, inc.rows[0].v);
+  });
+
+  // ===== Tổng kết tuần (spec 11.4): tính khi mở, 13 tuần gần nhất đủ cho streak + huy hiệu 8 tuần =====
+  app.get("/api/review/weekly", async (req) => {
+    const u = req.user!;
+    const WEEK = `date_trunc('week', now() at time zone '${TZ}')`;
+    const [w, rows, budgets, classified, cats] = await Promise.all([
+      db.query(`select ${WEEK}::date::text as w`),
+      db.query(
+        `select date_trunc('week', t.occurred_at at time zone '${TZ}')::date::text as week, t.category_id,
+                sum(t.amount)::bigint as spent
+         from transactions t
+         where t.user_id = $1 and t.direction = 'out' and ${TOPUP_FILTER}
+           and t.occurred_at >= (${WEEK} - interval '13 weeks') at time zone '${TZ}'
+         group by 1, 2`,
+        [u.id, u.exclude_topup],
+      ),
+      db.query("select to_char(month, 'YYYY-MM') as m, amount from budgets where user_id = $1 and category_id is null", [u.id]),
+      db.query("select coalesce(sum(hits), 0)::int as n from merchant_rules where user_id = $1", [u.id]),
+      db.query("select id, name_vi from categories"),
+    ]);
+    return weeklyReview({
+      thisWeek: w.rows[0].w,
+      rows: rows.rows,
+      monthBudget: new Map(budgets.rows.map((r) => [r.m, r.amount])),
+      classified: classified.rows[0].n,
+      names: new Map(cats.rows.map((r) => [r.id, r.name_vi])),
+    });
+  });
+}
