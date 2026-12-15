@@ -7,6 +7,7 @@ create table users (
   anon_alias text not null unique,       -- tên ẩn danh trong cộng đồng, vd "Mèo Mướp #4821"
   role text not null default 'user' check (role in ('user','admin')),
   monthly_income_day int not null default 1 check (monthly_income_day between 1 and 31),
+  demo_mode boolean not null default false,     -- bật tab /demo (mục 14)
   exclude_topup boolean not null default false, -- loại 'topup' khỏi tổng chi (mục 11.3)
   created_at timestamptz not null default now()
 );
@@ -41,25 +42,19 @@ create table budgets (
 );
 
 -- Tài khoản ngân hàng đã liên kết qua SePay
--- 'sepay'     : webhook SePay riêng của người dùng, xác thực bằng API key
--- 'vcb_email' : email biên lai Vietcombank chuyển tiếp tới <token>@<mail-domain>
--- Server chỉ lưu sha256 của key/token. API liên kết làm ở task No.12.
 create table bank_accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,
-  provider text not null default 'sepay' check (provider in ('sepay', 'vcb_email')),
+  provider text not null default 'sepay',
   provider_account_id text,              -- id tài khoản phía SePay Bank Hub (đã xác minh với SePay)
   account_number_hmac text,              -- HMAC-SHA256(số TK, ACCOUNT_HASH_SECRET), dùng cho webhook SePay thường
   bank_short_name text,                  -- 'MBBank'
   account_number_masked text,            -- '****6789'
   status text not null default 'active' check (status in ('active','unlinked')),
-  webhook_key_hash text unique,
-  last_webhook_at timestamptz,
-  gmail_confirm text,                    -- mã xác nhận chuyển tiếp của Gmail, hiện cho người dùng
   linked_at timestamptz not null default now(),
   unique (provider, provider_account_id),
   unique (provider, account_number_hmac),
-  check (provider_account_id is not null or account_number_hmac is not null or webhook_key_hash is not null)
+  check (provider_account_id is not null or account_number_hmac is not null)
 );
 
 -- Giao dịch
@@ -67,7 +62,7 @@ create table transactions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,
   bank_account_id uuid references bank_accounts(id) on delete set null,
-  source text not null check (source in ('sepay','email','manual','demo')),
+  source text not null check (source in ('sepay','manual','demo')),
   wallet text check (wallet in ('cash','momo','zalopay','other')),  -- chỉ dùng cho source='manual'
   external_id text,                      -- id giao dịch phía SePay (chống trùng)
   direction text not null check (direction in ('in','out')),

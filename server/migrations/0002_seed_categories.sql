@@ -7,5 +7,4 @@ insert into categories (code, name_vi, icon, default_essential) values
  ('fun','Giải trí & bạn bè','🎉',false),
  ('topup','Nạp ví điện tử','📱',false),
  ('other','Khác','📦',false),
- ('income','Tiền vào','💰',false),
- ('self_transfer','Chuyển giữa tài khoản của mình','🔁',false);  -- không tính là chi hay thu
+ ('income','Tiền vào','💰',false);

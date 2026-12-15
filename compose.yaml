@@ -1,4 +1,6 @@
-name: antam-mvp2                  # → volume antam-mvp2_pgdata, không đụng volume của Project hay dự án khác
+# Máy dev: antam-mvp2 (volume antam-mvp2_pgdata, cổng 8081, không đụng bản Project).
+# Server: .env đặt COMPOSE_PROJECT_NAME=antam, API_PORT=8080 → dùng tiếp DB antam_pgdata và cổng tunnel của bản cũ.
+name: ${COMPOSE_PROJECT_NAME:-antam-mvp2}
 
 x-log: &log
   driver: json-file
@@ -33,7 +35,7 @@ services:
     depends_on:
       db: { condition: service_healthy }   # migration chỉ chạy khi Postgres đã sẵn sàng
     ports:
-      - "127.0.0.1:8081:8080"        # 8081: chạy song song với Project (8080) được
+      - "127.0.0.1:${API_PORT:-8081}:8080"
     environment:
       DATABASE_URL: postgres://antam_app:${APP_DB_PASSWORD}@db:5432/antam
       NODE_ENV: ${NODE_ENV:-production}
