@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { db } from "./db.ts";
 import { requireUser, type User } from "./auth.ts";
@@ -70,7 +71,9 @@ async function getSummary(u: User) {
       [u.id, u.exclude_topup],
     ),
     db.query(
-      "select count(*)::int as n from transactions where user_id = $1 and direction = 'out' and not category_confirmed",
+      `select count(*) filter (where direction = 'out' and not category_confirmed)::int as n,
+              count(*) filter (where occurred_at >= (now() at time zone '${TZ}')::date::timestamp at time zone '${TZ}')::int as today
+       from transactions where user_id = $1`,
       [u.id],
     ),
   ]);
@@ -83,6 +86,7 @@ async function getSummary(u: User) {
       weekMap, 7 / daysInMonth(today.y, today.m)),
     spent_week: [...weekMap.values()].reduce((a, b) => a + b, 0),
     pending_count: pending.rows[0].n as number,
+    logged_today: pending.rows[0].today > 0, // cho lời nhắc ghi chép (No.19)
   };
 }
 
@@ -490,4 +494,80 @@ export async function moneyRoutes(app: FastifyInstance) {
       names: new Map(cats.rows.map((r) => [r.id, r.name_vi])),
     });
   });
+
+  // ===== Chế độ Demo (spec 14) =====
+  const demoOk = (u: User) => process.env.APP_ENV === "demo" && u.demo_mode;
+  const DEMO_OFF = { error: "demo_off", message: "Bật Chế độ Demo trong Cài đặt trước nhé." };
+
+  app.post<{ Body: { direction: "in" | "out"; amount: number; content: string } }>("/api/demo/transactions", {
+    schema: {
+      body: {
+        type: "object", required: ["direction", "amount", "content"],
+        properties: {
+          direction: { enum: ["in", "out"] },
+          amount: { ...money, minimum: 1 },
+          content: { type: "string", minLength: 1, maxLength: 200 },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    if (!demoOk(req.user!)) return reply.code(403).send(DEMO_OFF);
+    const b = req.body;
+    return reply.code(201).send(await addTx(req.user!, {
+      source: "demo", external_id: randomUUID(), direction: b.direction, amount: b.amount, raw_content: b.content,
+      ...(await categorize(uid(req), b.direction, b.content)),
+    }));
+  });
+
+  app.post("/api/demo/seed", async (req, reply) => {
+    if (!demoOk(req.user!)) return reply.code(403).send(DEMO_OFF);
+    const items: { code: string; content: string; amount: number; days: number; hours: number; dir: string }[] = [];
+    for (let d = 1; d <= 14; d++) {
+      const a = SEED[d % 5], b = SEED[5 + (d * 3) % (SEED.length - 5)];
+      items.push({ code: a[0], content: a[1], amount: a[2], days: d, hours: 5, dir: "out" });
+      if (d % 2 === 0 || d % 3 === 0) items.push({ code: b[0], content: b[1], amount: b[2], days: d, hours: 11, dir: "out" });
+    }
+    // Khoản thu nằm trong tháng hiện tại để Đánh giá nhanh tính được "thu − chi trong tháng"
+    const incomeDays = Math.max(0, Math.min(13, vnToday().d - 1));
+    items.push({ code: "income", content: "BO ME GUI TIEN THANG", amount: 4_000_000, days: incomeDays, hours: 2, dir: "in" });
+    items.push({ code: "income", content: "LUONG LAM THEM QUAN CAFE", amount: 1_500_000, days: Math.floor(incomeDays / 2), hours: 3, dir: "in" });
+    const { rowCount } = await db.query(
+      `insert into transactions (user_id, source, external_id, direction, amount, occurred_at, raw_content, category_id, category_confirmed)
+       select $1, 'demo', gen_random_uuid()::text, x.dir, x.amount, now() - make_interval(days => x.days, hours => x.hours),
+              x.content, c.id, true
+       from jsonb_to_recordset($2::jsonb) as x(code text, content text, amount bigint, days int, hours int, dir text)
+       join categories c on c.code = x.code`,
+      [uid(req), JSON.stringify(items)],
+    );
+    // Chưa có ngân sách tháng này → đặt ngân sách mẫu để Dashboard có số
+    await db.query(
+      `insert into budgets (user_id, month, category_id, amount, is_essential)
+       select $1, $2, c.id, x.amount, x.essential
+       from (values (null, 4000000, false), ('food', 1800000, true), ('rent', 1000000, true), ('transport', 400000, true),
+                    ('study', 200000, true), ('shopping', 300000, false), ('fun', 300000, false)) as x(code, amount, essential)
+       left join categories c on c.code = x.code
+       where not exists (select 1 from budgets where user_id = $1 and month = $2)`,
+      [uid(req), monthStart()],
+    );
+    return { inserted: rowCount };
+  });
+
+  app.delete("/api/demo/transactions", async (req) => {
+    const { rowCount } = await db.query("delete from transactions where user_id = $1 and source = 'demo'", [uid(req)]);
+    return { deleted: rowCount };
+  });
 }
+
+// [nhóm, nội dung chuyển khoản, số tiền] — 5 dòng đầu là ăn uống
+const SEED = [
+  ["food", "THANH TOAN QR TOCOTOCO", 35000],
+  ["food", "COM TAM SUON BI CHA", 40000],
+  ["food", "GRABFOOD ORDER", 65000],
+  ["food", "HIGHLANDS COFFEE", 45000],
+  ["food", "BANH MI HUYNH HOA", 25000],
+  ["transport", "GRAB*TRIP", 42000],
+  ["transport", "XANG PETROLIMEX", 60000],
+  ["shopping", "SHOPEE PAY", 159000],
+  ["fun", "CGV CINEMA", 90000],
+  ["study", "PHOTO TAI LIEU", 15000],
+] as const;

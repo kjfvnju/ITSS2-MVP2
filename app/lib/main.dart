@@ -32,6 +32,9 @@ Future<void> main() async {
     ));
   });
 
+  // Khoản chi lớn / bất thường / vừa vượt ngân sách → mở Đánh giá nhanh ngay (spec 9.3)
+  store.quickCheckSuggested.listen((_) => router.go('/quick-check'));
+
   runApp(const App());
 }
 

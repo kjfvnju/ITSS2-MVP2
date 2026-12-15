@@ -37,6 +37,10 @@ services:
     environment:
       DATABASE_URL: postgres://antam_app:${APP_DB_PASSWORD}@db:5432/antam
       NODE_ENV: ${NODE_ENV:-production}
+      APP_ENV: ${APP_ENV:-demo}                         # prod: tắt hẳn /api/demo/*
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET:-}   # trống = tắt nhận email VCB
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-}
       TZ: Asia/Ho_Chi_Minh
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]

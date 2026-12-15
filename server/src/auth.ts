@@ -41,9 +41,11 @@ async function newSession(userId: string): Promise<string> {
 
 export type User = {
   id: string; email: string; display_name: string | null; anon_alias: string; role: "user" | "admin";
-  monthly_income_day: number; exclude_topup: boolean;
+  monthly_income_day: number; exclude_topup: boolean; demo_mode: boolean;
+  reminder_enabled: boolean; reminder_time: string;
 };
-export const USER_COLS = "u.id, u.email, u.display_name, u.anon_alias, u.role, u.monthly_income_day, u.exclude_topup";
+export const USER_COLS = `u.id, u.email, u.display_name, u.anon_alias, u.role, u.monthly_income_day, u.exclude_topup, u.demo_mode,
+  u.reminder_enabled, to_char(u.reminder_time, 'HH24:MI') as reminder_time`;
 
 // Trả user của phiên còn hạn và gia hạn trượt thêm 30 ngày.
 async function sessionUser(token: string): Promise<User | null> {
@@ -154,7 +156,8 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/api/me", { preHandler: requireUser }, async (req) => req.user);
 
   // Chỉ các cột này; role không bao giờ sửa được qua API (spec 6.4)
-  app.patch<{ Body: { display_name?: string | null; monthly_income_day?: number; exclude_topup?: boolean } }>(
+  app.patch<{ Body: { display_name?: string | null; monthly_income_day?: number; exclude_topup?: boolean;
+    demo_mode?: boolean; reminder_enabled?: boolean; reminder_time?: string } }>(
     "/api/me", {
       preHandler: requireUser,
       schema: {
@@ -164,6 +167,9 @@ export async function authRoutes(app: FastifyInstance) {
             display_name: { type: ["string", "null"], maxLength: 50 },
             monthly_income_day: { type: "integer", minimum: 1, maximum: 31 },
             exclude_topup: { type: "boolean" },
+            demo_mode: { type: "boolean" },
+            reminder_enabled: { type: "boolean" },
+            reminder_time: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },   // "20:30"
           },
         },
       },
@@ -173,9 +179,13 @@ export async function authRoutes(app: FastifyInstance) {
         `update users u set
            display_name = case when $2 then $3 else display_name end,
            monthly_income_day = coalesce($4, monthly_income_day),
-           exclude_topup = coalesce($5, exclude_topup)
+           exclude_topup = coalesce($5, exclude_topup),
+           demo_mode = coalesce($6, demo_mode),
+           reminder_enabled = coalesce($7, reminder_enabled),
+           reminder_time = coalesce($8::time, reminder_time)
          where id = $1 returning ${USER_COLS}`,
-        [req.user!.id, "display_name" in b, b.display_name ?? null, b.monthly_income_day ?? null, b.exclude_topup ?? null],
+        [req.user!.id, "display_name" in b, b.display_name ?? null, b.monthly_income_day ?? null, b.exclude_topup ?? null,
+         b.demo_mode ?? null, b.reminder_enabled ?? null, b.reminder_time ?? null],
       );
       return rows[0];
     });

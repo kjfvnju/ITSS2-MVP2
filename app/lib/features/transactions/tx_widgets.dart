@@ -5,6 +5,17 @@ import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
 
+/// Nguồn của giao dịch: ngân hàng / tiền mặt / ví / demo
+String sourceLabel(Json tx) => switch (tx['source']) {
+      'sepay' || 'email' => '🏦 Ngân hàng',
+      'demo' => '🧪 Demo',
+      _ => const {'momo': '📱 MoMo', 'zalopay': '📱 ZaloPay', 'other': '👛 Khác'}[tx['wallet']] ?? '💵 Tiền mặt',
+    };
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
+}
+
 /// Một dòng giao dịch, dùng chung cho Dashboard và Lịch sử
 class TxTile extends StatelessWidget {
   const TxTile({super.key, required this.tx, this.onTap});
@@ -19,10 +30,14 @@ class TxTile extends StatelessWidget {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: Text(store.categoryIcon(id), style: const TextStyle(fontSize: 24)),
-      title: Text(tx['note'] ?? tx['raw_content'] ?? store.categoryName(id), maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-          '${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)}'
-          '${tx['source'] == 'sepay' || tx['source'] == 'email' ? ' · 🏦 ngân hàng' : ''}',
+      title: Text(
+          [if (tx['counterparty'] != null) '${income ? 'Từ' : 'Cho'} ${tx['counterparty']}', tx['note'] ?? tx['raw_content']]
+                  .whereType<String>()
+                  .join(' · ')
+                  .ifEmpty(store.categoryName(id)),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis),
+      subtitle: Text('${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)} · ${sourceLabel(tx)}',
           style: pending ? const TextStyle(color: attention) : null),
       trailing: Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: income ? const TextStyle(color: good) : null),
       onTap: onTap,
@@ -87,7 +102,9 @@ class _EditSheetState extends State<_EditSheet> {
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: Theme.of(context).textTheme.headlineSmall),
-          Text('${shortTime(tx['occurred_at'])}${tx['raw_content'] != null ? ' · ${tx['raw_content']}' : ''}'),
+          Text('${shortTime(tx['occurred_at'])} · ${sourceLabel(tx)}'
+              '${tx['counterparty'] != null ? '\n${income ? 'Từ' : 'Người nhận'}: ${tx['counterparty']}' : ''}'
+              '${tx['raw_content'] != null ? '\nNội dung: ${tx['raw_content']}' : ''}'),
           const SizedBox(height: 12),
           if (!income) ...[
             const Text('Khoản này thuộc nhóm nào?'),

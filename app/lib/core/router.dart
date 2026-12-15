@@ -1,11 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../features/admin/admin_page.dart';
 import '../features/auth/login_page.dart';
+import '../features/bank/bank_page.dart';
 import '../features/budget/budget_page.dart';
+import '../features/community/community_page.dart';
+import '../features/community/new_post_page.dart';
+import '../features/community/post_page.dart';
 import '../features/dashboard/home_page.dart';
+import '../features/demo/demo_page.dart';
 import '../features/onboarding/onboarding_page.dart';
+import '../features/quick_check/quick_check_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/stats/stats_page.dart';
+import '../features/transactions/transactions_page.dart';
+import '../features/weekly_review/review_page.dart';
 import 'auth.dart';
 
 final rootKey = GlobalKey<NavigatorState>();
@@ -36,12 +46,43 @@ final router = GoRouter(
           routes: [
             GoRoute(path: 'onboarding', builder: (context, state) => const OnboardingPage()),
             GoRoute(path: 'budget', builder: (context, state) => const BudgetPage()),
+            GoRoute(path: 'stats', builder: (context, state) => const StatsPage()),
+            GoRoute(path: 'review', builder: (context, state) => const ReviewPage()),
+            GoRoute(path: 'quick-check', builder: (context, state) => const QuickCheckPage()),
+            GoRoute(path: 'demo', builder: (context, state) => const DemoPage()),
           ],
         ),
-        // ponytail: 2 tab dưới là khung chờ, màn hình thật làm ở task No.13 (Cộng đồng) và No.14 (Lịch sử)
-        GoRoute(path: '/transactions', builder: (context, state) => const _Soon('Lịch sử')),
-        GoRoute(path: '/community', builder: (context, state) => const _Soon('Đồng cảnh ngộ')),
-        GoRoute(path: '/settings', builder: (context, state) => const SettingsPage()),
+        GoRoute(
+          path: '/transactions',
+          builder: (context, state) => TransactionsPage(
+            key: ValueKey(state.uri.query), // mở từ Dashboard / biểu đồ với nhóm khác → dựng lại bộ lọc
+            category: int.tryParse(state.uri.queryParameters['category_id'] ?? ''),
+            range: state.uri.queryParameters['range'],
+          ),
+        ),
+        GoRoute(
+          path: '/community',
+          builder: (context, state) => CommunityPage(
+            key: ValueKey(state.uri.query), // đổi bộ lọc qua URL → dựng lại danh sách
+            difficulty: state.uri.queryParameters['difficulty_type'],
+            amount: state.uri.queryParameters['amount_range'],
+          ),
+          routes: [
+            GoRoute(
+              path: 'new',
+              builder: (context, state) => NewPostPage(difficulty: state.uri.queryParameters['difficulty_type']),
+            ),
+            GoRoute(path: 'post/:id', builder: (context, state) => PostPage(id: state.pathParameters['id']!)),
+          ],
+        ),
+        GoRoute(
+          path: '/settings',
+          builder: (context, state) => const SettingsPage(),
+          routes: [
+            GoRoute(path: 'bank', builder: (context, state) => const BankPage()),
+            GoRoute(path: 'admin', builder: (context, state) => const AdminPage()),
+          ],
+        ),
       ],
     ),
     GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
@@ -65,15 +106,4 @@ class _Shell extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Soon extends StatelessWidget {
-  const _Soon(this.title);
-  final String title;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: const Center(child: Text('🌱 Màn hình này đang được làm, sắp có nhé.')),
-      );
 }

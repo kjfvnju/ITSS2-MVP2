@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/auth.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
@@ -16,11 +17,17 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: store,
+        listenable: Listenable.merge([store, auth]),
         builder: (context, _) {
           final s = store.summary;
           return Scaffold(
-            appBar: AppBar(title: const Text('AnTâm Wallet')),
+            appBar: AppBar(title: const Text('AnTâm Wallet'), actions: [
+              if (auth.user?['demo_mode'] == true)
+                IconButton(
+                    tooltip: 'Chế độ Demo',
+                    icon: const Icon(Icons.science_outlined),
+                    onPressed: () => context.go('/demo')),
+            ]),
             floatingActionButton: FloatingActionButton(
               tooltip: 'Ghi nhanh',
               onPressed: () => showAddSheet(context),
@@ -45,6 +52,7 @@ class HomePage extends StatelessWidget {
     final cats = List<Json>.from(s['categories']);
     final warn = cats.where((c) => c['status'] != 'ok').toList();
     return [
+      if (_remind(s)) _reminder(context),
       if (total == 0)
         Card(
           child: ListTile(
@@ -75,6 +83,23 @@ class HomePage extends StatelessWidget {
       ]),
       if (warn.isNotEmpty) _warning(context, warn),
       if (store.pending != null) _PendingCard(tx: store.pending!),
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: OutlinedButton.icon(
+          icon: const Text('🌿'),
+          label: const Text('Mình vừa có khoản chi bất ngờ'),
+          onPressed: () => context.go('/quick-check'),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Text('📊', style: TextStyle(fontSize: 24)),
+          title: const Text('Biểu đồ & tổng kết'),
+          subtitle: const Text('Chi theo nhóm, theo ngày, tổng kết tuần'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.go('/stats'),
+        ),
+      ),
       if (cats.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 16, 0, 0),
@@ -110,10 +135,10 @@ class HomePage extends StatelessWidget {
                     : '${store.categoryIcon(c['category_id'])} ${store.categoryName(c['category_id'])} sắp chạm hạn mức, '
                         'còn ${vnd(c['remaining'])}'),
               ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton.tonal(onPressed: () => context.go('/budget'), child: const Text('Điều chỉnh')),
-            ),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              TextButton(onPressed: () => context.go('/quick-check'), child: const Text('Đánh giá nhanh')),
+              FilledButton.tonal(onPressed: () => context.go('/budget'), child: const Text('Điều chỉnh')),
+            ]),
           ]),
         ),
       );
@@ -131,7 +156,9 @@ class HomePage extends StatelessWidget {
 
   Widget _categoryBar(BuildContext context, Json c) {
     final num budget = c['budget'], spent = c['spent'];
-    return Padding(
+    return InkWell( // chạm → lịch sử của nhóm này (spec 12)
+      onTap: () => context.go('/transactions?category_id=${c['category_id']}'),
+      child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -142,8 +169,27 @@ class HomePage extends StatelessWidget {
         const SizedBox(height: 4),
         progressBar(budget, spent, c['status']),
       ]),
-    );
+    ));
   }
+
+  /// Nhắc ghi chép (No.19): đã bật, hôm nay chưa ghi khoản nào, đã tới giờ hẹn. Chỉ một dòng, không trách móc.
+  bool _remind(Json s) {
+    final u = auth.user;
+    if (u?['reminder_enabled'] != true || s['logged_today'] == true) return false;
+    final [h, m] = '${u!['reminder_time']}'.split(':').map(int.parse).toList();
+    final now = TimeOfDay.now();
+    return now.hour * 60 + now.minute >= h * 60 + m;
+  }
+
+  Widget _reminder(BuildContext context) => Card(
+        color: primary.withValues(alpha: 0.08),
+        child: ListTile(
+          leading: const Text('📝', style: TextStyle(fontSize: 24)),
+          title: const Text('Hôm nay có khoản nào cần ghi không?'),
+          subtitle: const Text('Ghi một chút thôi cũng được, không có thì bỏ qua nhé.'),
+          trailing: TextButton(onPressed: () => showAddSheet(context), child: const Text('Ghi')),
+        ),
+      );
 }
 
 /// Thanh đã chi / hạn mức. Xanh lúc bình thường, cam khi sắp vượt / đã vượt / chưa đặt hạn mức.
