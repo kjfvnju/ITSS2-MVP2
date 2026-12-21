@@ -41,22 +41,40 @@ class CategoryIcon extends StatelessWidget {
 }
 
 /// Số tiền không bao giờ có dấu âm (spec 13). Tiền vào có dấu "+".
+/// Luôn một dòng: chật (vd phóng chữ 200%) thì thu nhỏ trong [maxWidth] thay vì gãy số hay chiếm hết chỗ của chữ bên cạnh.
 class AmountText extends StatelessWidget {
-  const AmountText(this.value, {super.key, this.income = false, this.style, this.color});
+  const AmountText(this.value,
+      {super.key, this.income = false, this.style, this.color, this.maxWidth = 150, this.alignment = Alignment.centerRight});
   final num value;
   final bool income;
   final TextStyle? style;
   final Color? color;
+  final double maxWidth;
+  final AlignmentGeometry alignment;
 
   @override
-  Widget build(BuildContext context) => Text(
-        '${income ? '+' : ''}${vnd(value)}',
-        textAlign: TextAlign.right,
-        style: (style ?? Theme.of(context).textTheme.titleMedium)!
-            .merge(amountStyle)
-            .copyWith(color: color ?? (income ? good : null)),
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: alignment,
+          child: Text(
+            '${income ? '+' : ''}${vnd(value)}',
+            maxLines: 1,
+            style: (style ?? Theme.of(context).textTheme.titleMedium)!
+                .merge(amountStyle)
+                .copyWith(color: color ?? (income ? good : null)),
+          ),
+        ),
       );
 }
+
+/// Người dùng phóng chữ trên 150% → các hàng "chữ trái, số phải" nên xếp dọc
+bool largeText(BuildContext context) => MediaQuery.textScalerOf(context).scale(10) > 15;
+
+/// Số lớn (số dư, tổng chi) chiếm cả chiều ngang: một dòng, thu nhỏ khi chật
+Widget bigNumber(String text, TextStyle? style) =>
+    FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(text, maxLines: 1, style: style));
 
 /// Trạng thái hạn mức bằng icon + chữ, không chỉ bằng màu. status: ok | near | over (từ /api/summary)
 class StatusPill extends StatelessWidget {

@@ -38,7 +38,6 @@ class Store extends ChangeNotifier {
   }
 
   String categoryName(Object? id) => category(id)?['name_vi'] ?? 'Khác';
-  String categoryIcon(Object? id) => category(id)?['icon'] ?? '📦';
 
   /// Các nhóm chi (bỏ "Tiền vào")
   List<Json> get spendCategories => categories.where((c) => c['code'] != 'income').toList();

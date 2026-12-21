@@ -67,7 +67,7 @@ class HomePage extends StatelessWidget {
         Expanded(
           child: OutlinedButton.icon(
             icon: const Icon(Icons.eco_outlined, size: 20),
-            label: const Text('Khoản chi bất ngờ', overflow: TextOverflow.ellipsis),
+            label: const Text('Chi bất ngờ', maxLines: 2, textAlign: TextAlign.center),
             onPressed: () => context.go('/quick-check'),
           ),
         ),
@@ -75,7 +75,7 @@ class HomePage extends StatelessWidget {
         Expanded(
           child: OutlinedButton.icon(
             icon: const Icon(Icons.bar_chart, size: 20),
-            label: const Text('Biểu đồ', overflow: TextOverflow.ellipsis),
+            label: const Text('Biểu đồ', maxLines: 2, textAlign: TextAlign.center),
             onPressed: () => context.go('/stats'),
           ),
         ),
@@ -118,7 +118,7 @@ class HomePage extends StatelessWidget {
               if (total > 0 && remaining < 0) // spec 13: không hiện số âm, không đỏ
                 Text('Vượt ${vnd(remaining)} so với kế hoạch', style: text.titleLarge?.copyWith(color: attention))
               else
-                Text(vnd(heroValue), style: text.displaySmall?.copyWith(color: total == 0 ? ink : good)),
+                bigNumber(vnd(heroValue), text.displaySmall?.copyWith(color: total == 0 ? ink : good)),
             ]),
           ),
           if (total > 0)
@@ -155,7 +155,7 @@ class HomePage extends StatelessWidget {
       excludeSemantics: true,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: text.bodySmall),
-        Text(value, style: text.titleLarge),
+        bigNumber(value, text.titleLarge),
         Text(sub, style: text.bodySmall),
       ]),
     );
@@ -206,8 +206,9 @@ class HomePage extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Text(name, style: Theme.of(context).textTheme.titleSmall, overflow: TextOverflow.ellipsis)),
+              // Wrap: chữ to thì nhãn trạng thái xuống dòng, không ép mất tên nhóm
+              Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text(name, style: Theme.of(context).textTheme.titleSmall),
                 if (budget > 0) StatusPill(c['status']),
               ]),
               const SizedBox(height: 6),

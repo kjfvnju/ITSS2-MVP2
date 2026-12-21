@@ -84,7 +84,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final period = {'week': 'tuần này', 'month': 'tháng này', 'all': 'từ trước tới nay'}[_range];
     return Scaffold(
       appBar: AppBar(title: const Text('Lịch sử')),
-      body: Column(children: [
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // 2 hàng để vừa khổ 360px: kỳ (Tuần/Tháng/Tất cả) rồi nhóm
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -129,10 +129,31 @@ class _TransactionsPageState extends State<TransactionsPage> {
         if (s != null)
           Card(
             margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: ListTile(
-              title: Text(_category == null ? 'Đã chi $period' : '${store.categoryName(_category)} $period'),
-              subtitle: Text('${s['count']} khoản${s['total_in'] > 0 ? ' · tiền vào ${vnd(s['total_in'])}' : ''}'),
-              trailing: AmountText(s['total_out'], style: Theme.of(context).textTheme.titleLarge),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              // Chữ phóng to: tổng tiền xuống dưới, không ép tiêu đề thành từng chữ một
+              child: Flex(
+                direction: largeText(context) ? Axis.vertical : Axis.horizontal,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Flexible(
+                    // ngang: chiếm hết chỗ để tổng tiền nằm sát mép phải; dọc: co theo nội dung
+                    fit: largeText(context) ? FlexFit.loose : FlexFit.tight,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(_category == null ? 'Đã chi $period' : '${store.categoryName(_category)} $period',
+                          style: Theme.of(context).textTheme.titleSmall),
+                      Text('${s['count']} khoản', style: Theme.of(context).textTheme.bodySmall),
+                      if (s['total_in'] > 0)
+                        Text('Tiền vào ${vnd(s['total_in'])}', style: Theme.of(context).textTheme.bodySmall),
+                    ]),
+                  ),
+                  if (!largeText(context)) const SizedBox(width: 8),
+                  AmountText(s['total_out'],
+                      style: Theme.of(context).textTheme.titleLarge,
+                      maxWidth: largeText(context) ? double.infinity : 170,
+                      alignment: largeText(context) ? Alignment.centerLeft : Alignment.centerRight),
+                ],
+              ),
             ),
           ),
         Expanded(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
+import '../../core/widgets.dart';
 import '../community/labels.dart';
 
 const _status = {'visible': 'đang hiển thị', 'hidden': 'đang tự ẩn', 'removed': 'đã gỡ'};
@@ -43,11 +44,12 @@ class _AdminPageState extends State<AdminPage> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Kiểm duyệt')),
         body: _items == null
-            ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!))
+            ? Center(child: _error == null ? const CircularProgressIndicator() : ErrorRetry(message: _error, onRetry: _load))
             : RefreshIndicator(
                 onRefresh: _load,
                 child: ListView(padding: const EdgeInsets.all(12), children: [
-                  if (_items!.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Không có báo cáo nào đang chờ 🌿')),
+                  if (_items!.isEmpty)
+                    const EmptyState(icon: Icons.verified_outlined, message: 'Không có báo cáo nào đang chờ.'),
                   for (final r in _items!)
                     Card(
                       child: Padding(

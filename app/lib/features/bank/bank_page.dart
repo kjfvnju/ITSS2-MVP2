@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
+import '../../core/widgets.dart';
 
 /// Liên kết ngân hàng (Sprint 5): ngân hàng qua SePay webhook (MB, BIDV, VietinBank, ACB…), Vietcombank qua email biên lai chuyển tiếp
 class BankPage extends StatefulWidget {
@@ -17,6 +18,7 @@ class BankPage extends StatefulWidget {
 
 class _BankPageState extends State<BankPage> {
   List<Json>? _links;
+  bool _loadError = false;
   late final StreamSubscription<Json> _sub;
 
   @override
@@ -33,8 +35,17 @@ class _BankPageState extends State<BankPage> {
   }
 
   Future<void> _load() async {
-    final r = List<Json>.from(await api('GET', '/api/bank-links'));
-    if (mounted) setState(() => _links = r);
+    try {
+      final r = List<Json>.from(await api('GET', '/api/bank-links'));
+      if (mounted) {
+        setState(() {
+          _links = r;
+          _loadError = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadError = true); // không quay vòng mãi khi mất mạng
+    }
   }
 
   void _toast(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
@@ -96,7 +107,7 @@ class _BankPageState extends State<BankPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Liên kết ngân hàng')),
       body: links == null
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(child: _loadError ? ErrorRetry(onRetry: _load) : const CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
               const Text('Giao dịch từ ngân hàng sẽ tự vào app và tự phân loại. '
                   'App chỉ đọc giao dịch, không bao giờ hỏi mật khẩu ngân hàng.'),

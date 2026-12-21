@@ -24,7 +24,8 @@ class _BudgetPageState extends State<BudgetPage> {
         appBar: AppBar(
           title: const Text('Ngân sách'),
           actions: [
-            TextButton(onPressed: () => context.go('/onboarding'), child: const Text('Sửa hạn mức')),
+            // icon + tooltip: chữ to thì tiêu đề "Ngân sách" vẫn đủ chỗ
+            IconButton(tooltip: 'Sửa hạn mức', icon: const Icon(Icons.edit_outlined), onPressed: () => context.go('/onboarding')),
           ],
         ),
         body: ListenableBuilder(
@@ -86,14 +87,10 @@ class _BudgetPageState extends State<BudgetPage> {
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Text(store.categoryName(c['category_id']), style: text.titleSmall, overflow: TextOverflow.ellipsis),
-              ),
-              if (budget > 0)
-                Text(remaining >= 0 ? 'còn ${vnd(remaining)}' : 'vượt ${vnd(remaining)}',
-                    style: text.titleSmall?.copyWith(color: status == 'ok' ? good : attention)),
-            ]),
+            Text(store.categoryName(c['category_id']), style: text.titleSmall),
+            if (budget > 0)
+              Text(remaining >= 0 ? 'còn ${vnd(remaining)}' : 'vượt ${vnd(remaining)}',
+                  style: text.titleMedium?.copyWith(color: status == 'ok' ? good : attention)),
             if (c['is_essential'] == true || budget > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 4),

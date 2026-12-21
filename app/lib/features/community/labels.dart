@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 // Nhãn tiếng Việt cho các mã của cộng đồng (khớp check constraint trong 0001_schema.sql)
 const difficultyLabels = {
   'unexpected_expense': 'Khoản chi bất ngờ',
@@ -30,10 +32,18 @@ const needLabels = {
 };
 
 const tagLabels = {
-  'cheap_meal': '🍚 Bữa ăn tiết kiệm',
-  'adjust_plan': '📝 Điều chỉnh chi tiêu',
-  'side_job': '💼 Làm thêm',
-  'mindset': '💛 Tinh thần',
+  'cheap_meal': 'Bữa ăn tiết kiệm',
+  'adjust_plan': 'Điều chỉnh chi tiêu',
+  'side_job': 'Làm thêm',
+  'mindset': 'Tinh thần',
+};
+
+// Icon đi kèm tag (thay emoji: emoji trên Flutter Web phải tải font qua mạng, mỗi máy một kiểu)
+const tagIcons = <String, IconData>{
+  'cheap_meal': Icons.rice_bowl_outlined,
+  'adjust_plan': Icons.edit_note,
+  'side_job': Icons.work_outline,
+  'mindset': Icons.favorite_border,
 };
 
 const reportLabels = {

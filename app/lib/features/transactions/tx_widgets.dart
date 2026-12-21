@@ -28,21 +28,36 @@ class TxTile extends StatelessWidget {
     final income = tx['direction'] == 'in';
     final pending = !income && tx['category_confirmed'] != true;
     final id = tx['category_id'];
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: CategoryIcon(id),
-      title: Text(
-          [if (tx['counterparty'] != null) '${income ? 'Từ' : 'Cho'} ${tx['counterparty']}', tx['note'] ?? tx['raw_content']]
-                  .whereType<String>()
-                  .join(' · ')
-                  .ifEmpty(store.categoryName(id)),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis),
-      subtitle: Text('${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)} · ${sourceLabel(tx)}',
-          style: pending ? const TextStyle(color: attention) : null),
-      // Số tiền to, rõ (spec 12); tiền vào màu xanh kèm dấu "+" nên không chỉ dựa vào màu
-      trailing: AmountText(tx['amount'], income: income),
-      onTap: onTap,
+    final text = Theme.of(context).textTheme;
+    final big = largeText(context);
+    final title = [if (tx['counterparty'] != null) '${income ? 'Từ' : 'Cho'} ${tx['counterparty']}', tx['note'] ?? tx['raw_content']]
+        .whereType<String>()
+        .join(' · ')
+        .ifEmpty(store.categoryName(id));
+    // Số tiền to, rõ (spec 12); tiền vào màu xanh kèm dấu "+" nên không chỉ dựa vào màu.
+    // Chữ phóng to: số tiền xuống dưới tên thay vì chiếm chỗ bên phải.
+    final amount = AmountText(tx['amount'],
+        income: income, maxWidth: big ? double.infinity : 150, alignment: big ? Alignment.centerLeft : Alignment.centerRight);
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CategoryIcon(id, size: 36),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, maxLines: big ? 2 : 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge),
+                Text('${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)} · ${sourceLabel(tx)}',
+                    style: text.bodySmall?.copyWith(color: pending ? attention : null)),
+                if (big) amount,
+              ]),
+            ),
+            if (!big) ...[const SizedBox(width: 8), amount],
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -105,7 +120,11 @@ class _EditSheetState extends State<_EditSheet> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: AmountText(tx['amount'], income: income, style: Theme.of(context).textTheme.headlineSmall),
+            child: AmountText(tx['amount'],
+                income: income,
+                style: Theme.of(context).textTheme.headlineSmall,
+                maxWidth: double.infinity,
+                alignment: Alignment.centerLeft),
           ),
           Text('${shortTime(tx['occurred_at'])} · ${sourceLabel(tx)}'
               '${tx['counterparty'] != null ? '\n${income ? 'Từ' : 'Người nhận'}: ${tx['counterparty']}' : ''}'

@@ -7,6 +7,7 @@ import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../../core/widgets.dart';
 
 /// S6 Đánh giá nhanh (spec 9.3): 3 con số + 1 kết luận, slider giảm khoản linh hoạt.
 class QuickCheckPage extends StatefulWidget {
@@ -16,10 +17,11 @@ class QuickCheckPage extends StatefulWidget {
   State<QuickCheckPage> createState() => _QuickCheckPageState();
 }
 
+// (icon, câu, màu chữ/icon, nền nhạt) – mức độ nói bằng câu chữ, màu chỉ hỗ trợ
 const _messages = {
-  'light': ('🌿', 'Bạn vẫn ổn.', good),
-  'medium': ('🍃', 'Hơi chật một chút, nhưng xoay được. Thử điều chỉnh vài khoản bên dưới nhé.', attention),
-  'support': ('🤝', 'Tháng này sẽ hơi khó. Mình cùng xem có thể lùi khoản nào nhé.', Color(0xFF8E7CC3)),
+  'light': (Icons.eco_outlined, 'Bạn vẫn ổn.', good, goodSoft),
+  'medium': (Icons.balance, 'Hơi chật một chút, nhưng xoay được. Thử điều chỉnh vài khoản bên dưới nhé.', attention, attentionSoft),
+  'support': (Icons.handshake_outlined, 'Tháng này sẽ hơi khó. Mình cùng xem có thể lùi khoản nào nhé.', calm, calmSoft),
 };
 
 const _basis = {
@@ -70,7 +72,7 @@ class _QuickCheckPageState extends State<QuickCheckPage> {
       });
       await store.refresh();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã cập nhật ngân sách 🌿')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã cập nhật ngân sách')));
       _load();
     } catch (e) {
       setState(() => _error = '$e');
@@ -83,57 +85,62 @@ class _QuickCheckPageState extends State<QuickCheckPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Đánh giá nhanh')),
       body: q == null
-          ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!))
+          ? Center(child: _error == null ? const CircularProgressIndicator() : ErrorRetry(message: _error, onRetry: _load))
           : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(16), children: _content(q))),
     );
   }
 
   List<Widget> _content(Json q) {
     final text = Theme.of(context).textTheme;
-    final (emoji, message, color) = _messages[q['level']]!;
+    final (icon, message, color, soft) = _messages[q['level']]!;
     final num available = q['available'];
     final adjustable = List<Json>.from(q['adjustable']);
     final plan = adjustable.fold<num>(0, (a, c) => a + c['remaining'] - (_cut[c['category_id']] ?? 0));
     final fits = plan <= max(0, available);
     return [
       Card(
-        color: Color.alphaBlend(color.withValues(alpha: 0.15), Colors.white),
-        surfaceTintColor: Colors.transparent,
+        color: soft,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(children: [
-            Text(emoji, style: const TextStyle(fontSize: 32)),
+            ExcludeSemantics(child: Icon(icon, size: 32, color: color)),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
                 q['level'] == 'light'
                     ? '$message Mỗi ngày còn khoảng ${vnd(q['per_day'])} để chi linh hoạt.'
                     : message,
-                style: text.titleMedium,
+                style: text.titleMedium?.copyWith(color: ink),
               ),
             ),
           ]),
         ),
       ),
-      _row('Số tiền hiện có', vnd(q['current']), _basis[q['basis']]!),
-      _row('Khoản cần thiết còn lại', vnd(q['essential_left']), 'ăn uống, nhà ở, đi lại… chưa chi hết'),
-      _row(
-        'Có thể dùng đến kỳ nhận tiền',
-        vnd(max(0, available)), // spec 13: không hiện số âm
-        available >= 0
-            ? 'còn ${q['days_left']} ngày'
-            : 'còn ${q['days_left']} ngày · thiếu ${vnd(available)} cho khoản cần thiết',
+      const SizedBox(height: 4),
+      Card(
+        child: Column(children: [
+          _row('Số tiền hiện có', q['current'], _basis[q['basis']]!),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          _row('Khoản cần thiết còn lại', q['essential_left'], 'ăn uống, nhà ở, đi lại… chưa chi hết'),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          _row(
+            'Có thể dùng đến kỳ nhận tiền',
+            max(0, available), // spec 13: không hiện số âm
+            available >= 0
+                ? 'còn ${q['days_left']} ngày'
+                : 'còn ${q['days_left']} ngày · thiếu ${vnd(available)} cho khoản cần thiết',
+          ),
+        ]),
       ),
       if (adjustable.isNotEmpty) ...[
-        const SizedBox(height: 16),
-        Text('Lùi bớt khoản linh hoạt', style: text.titleMedium),
+        const SectionHeader('Lùi bớt khoản linh hoạt'),
         Text(
           fits
-              ? 'Kế hoạch chi linh hoạt còn ${vnd(plan)} – vừa với số bạn có 🌿'
+              ? 'Kế hoạch chi linh hoạt còn ${vnd(plan)}, vừa với số bạn có.'
               : 'Kế hoạch chi linh hoạt còn ${vnd(plan)}, nhiều hơn số có thể dùng. Thử kéo bớt nhé.',
           style: TextStyle(color: fits ? good : attention),
         ),
-        for (final c in adjustable) _slider(c),
+        Card(child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 8, 8), child: Column(children: [for (final c in adjustable) _slider(c)]))),
         const SizedBox(height: 8),
         FilledButton(
           onPressed: _cut.values.any((v) => v > 0) ? _save : null,
@@ -147,16 +154,29 @@ class _QuickCheckPageState extends State<QuickCheckPage> {
         label: const Text('Xem các bạn từng gặp chuyện tương tự'),
         onPressed: () => context.go('/community?difficulty_type=${available <= 0 ? 'over_budget' : 'unexpected_expense'}'),
       ),
-      if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!)),
+      if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: attention))),
     ];
   }
 
-  Widget _row(String label, String value, String sub) => ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-        title: Text(label),
-        subtitle: Text(sub),
-        trailing: Text(value, style: Theme.of(context).textTheme.titleMedium),
-      );
+  /// Nhãn trái, số phải; chữ phóng to thì số xuống dưới nhãn
+  Widget _row(String label, num value, String sub) {
+    final big = largeText(context);
+    final amount = AmountText(value,
+        maxWidth: big ? double.infinity : 150, alignment: big ? Alignment.centerLeft : Alignment.centerRight);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: Theme.of(context).textTheme.bodyLarge),
+            Text(sub, style: Theme.of(context).textTheme.bodySmall),
+            if (big) amount,
+          ]),
+        ),
+        if (!big) ...[const SizedBox(width: 8), amount],
+      ]),
+    );
+  }
 
   Widget _slider(Json c) {
     final id = c['category_id'] as int;
@@ -165,7 +185,9 @@ class _QuickCheckPageState extends State<QuickCheckPage> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: Text('${store.categoryIcon(id)} ${store.categoryName(id)}')),
+        CategoryIcon(id, size: 32),
+        const SizedBox(width: 8),
+        Expanded(child: Text(store.categoryName(id), style: Theme.of(context).textTheme.titleSmall)),
         Text(cut > 0 ? 'giảm ${vnd(cut)}' : 'còn ${vnd(remaining)}'),
       ]),
       Slider(
@@ -173,6 +195,7 @@ class _QuickCheckPageState extends State<QuickCheckPage> {
         max: remaining,
         divisions: max(1, min(100, (remaining / 10000).ceil())),
         label: vnd(cut),
+        semanticFormatterCallback: (v) => '${store.categoryName(id)}: giảm ${vnd(v)}',
         onChanged: (v) => setState(() => _cut[id] = v),
       ),
     ]);

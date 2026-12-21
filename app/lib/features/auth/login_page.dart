@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/auth.dart';
+import '../../core/theme.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -51,7 +52,9 @@ class _LoginPageState extends State<LoginPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('🌿 AnTâm Wallet', style: text.headlineMedium, textAlign: TextAlign.center),
+                  const ExcludeSemantics(child: Icon(Icons.eco_outlined, size: 48, color: good)),
+                  const SizedBox(height: 8),
+                  Text('AnTâm Wallet', style: text.headlineSmall, textAlign: TextAlign.center),
                   const SizedBox(height: 8),
                   Text('Chi tiêu theo nhịp của bạn', style: text.bodyMedium, textAlign: TextAlign.center),
                   const SizedBox(height: 32),

@@ -100,7 +100,7 @@ class _StatsPageState extends State<StatsPage> {
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_period == 'week' ? 'Đã chi tuần này' : 'Đã chi tháng này', style: text.bodyMedium?.copyWith(color: inkMuted)),
-          Text(vnd(total), style: text.displaySmall),
+          bigNumber(vnd(total), text.displaySmall),
           if (prev > 0)
             Row(children: [
               if (total <= prev) const ExcludeSemantics(child: Icon(Icons.eco_outlined, size: 18, color: good)),
@@ -119,14 +119,10 @@ class _StatsPageState extends State<StatsPage> {
                 : 'Tháng này đã hơi vượt dự kiến ${vnd(sum['remaining_month'])}'),
           if (cats.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Row(children: [
-              const Text('Chi nhiều nhất: '),
+            Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('Chi nhiều nhất:'),
               CategoryIcon(cats.first['category_id'], size: 24),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text('${store.categoryName(cats.first['category_id'])} (${vnd(cats.first['spent'])})',
-                    overflow: TextOverflow.ellipsis),
-              ),
+              Text('${store.categoryName(cats.first['category_id'])} (${vnd(cats.first['spent'])})'),
             ]),
           ],
         ]),
@@ -155,6 +151,7 @@ class _StatsPageState extends State<StatsPage> {
                           child: Text(store.categoryName(c['category_id']),
                               style: Theme.of(context).textTheme.titleSmall, overflow: TextOverflow.ellipsis),
                         ),
+                        const SizedBox(width: 8),
                         AmountText(c['spent'], style: Theme.of(context).textTheme.titleSmall),
                       ]),
                       const SizedBox(height: 6),
@@ -222,7 +219,8 @@ class _StatsPageState extends State<StatsPage> {
           ])
         : LayoutBuilder(builder: (context, c) {
             final n = days.length;
-            final idx = {0, 9, 19, n - 1}.where((i) => i < n).toList()..sort();
+            // ngày 1, 10, 20 và hôm nay; bỏ nhãn quá sát nhãn hôm nay để không chồng chữ
+            final idx = {0, 9, 19, n - 1}.where((i) => i < n && (i == n - 1 || n - 1 - i >= 4)).toList()..sort();
             return SizedBox(
               height: 18,
               child: Stack(clipBehavior: Clip.none, children: [

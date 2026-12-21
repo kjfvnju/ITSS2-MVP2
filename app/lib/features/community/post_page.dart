@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/store.dart';
 import 'community_page.dart';
+import '../../core/widgets.dart';
 import 'labels.dart';
 
 /// S9 Chi tiết: tình huống + giải pháp + viết giải pháp
@@ -99,6 +100,7 @@ class _PostPageState extends State<PostPage> {
         actions: [
           if (p != null)
             PopupMenuButton<String>(
+              tooltip: 'Thêm',
               onSelected: (v) => switch (v) {
                 'edit' => _edit(),
                 'delete' => _delete(),
@@ -114,8 +116,8 @@ class _PostPageState extends State<PostPage> {
         ],
       ),
       body: p == null
-          ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!))
-          : ListView(padding: const EdgeInsets.all(12), children: [
+          ? Center(child: _error == null ? const CircularProgressIndicator() : ErrorRetry(message: _error, onRetry: _load))
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
               PostCard(post: p, full: true),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
@@ -127,10 +129,16 @@ class _PostPageState extends State<PostPage> {
               const SizedBox(height: 16),
               Text('Bạn có cách nào giúp được không?', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 8),
-              Wrap(spacing: 6, children: [
+              Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final e in tagLabels.entries)
-                  ChoiceChip(label: Text(e.value), selected: _tag == e.key, onSelected: (_) => setState(() => _tag = e.key)),
+                  ChoiceChip(
+                    avatar: Icon(tagIcons[e.key], size: 18),
+                    label: Text(e.value),
+                    selected: _tag == e.key,
+                    onSelected: (_) => setState(() => _tag = e.key),
+                  ),
               ]),
+              const SizedBox(height: 8),
               TextField(
                 controller: _body,
                 maxLines: 4,

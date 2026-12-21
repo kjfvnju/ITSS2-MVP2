@@ -93,7 +93,7 @@ export function weeklyReview(o: {
     highlights.push(`Tuần qua bạn chi ${o.names.get(c.category_id!) ?? "một nhóm"} ít hơn tuần trước đó ${c.pct}%.`);
   const t = total(last), p = total(prev);
   if (p > 0 && t < p) highlights.push(`Tổng chi tuần qua ít hơn tuần trước đó ${Math.round(((p - t) / p) * 100)}%.`);
-  if (streak > 0) highlights.push(`Bạn giữ trong ngân sách ${streak} tuần liên tiếp 🌱`);
+  if (streak > 0) highlights.push(`Bạn giữ trong ngân sách ${streak} tuần liên tiếp.`);
   if (o.classified > 0) highlights.push(`Bạn đã tự phân loại ${o.classified} khoản – app hiểu bạn hơn rồi.`);
   if (within(last) === false || highlights.length === 0)
     highlights.push("Tuần qua hơi nhiều khoản phát sinh. Tuần mới, bắt đầu lại nhẹ nhàng nhé.");

@@ -15,6 +15,11 @@ const attentionSoft = Color(0xFFFDF4EB);
 const attentionBase = Color(0xFFF2A65A);
 const attention = Color(0xFFA85B0D);
 
+// Tím nhạt cho mức "cần hỗ trợ" ở Đánh giá nhanh (spec 13: cam nhạt / tím nhạt thay cho đỏ)
+const calmSoft = Color(0xFFF1EFF8);
+const calmBase = Color(0xFF8E7CC3);
+const calm = Color(0xFF735DB5);
+
 const ink = Color(0xFF1F2430); // chữ chính 14.6:1
 const inkMuted = Color(0xFF5B6170); // chữ phụ 5.8:1
 const line = Color(0xFFE4E7EE); // viền thẻ, nền thanh tiến độ
