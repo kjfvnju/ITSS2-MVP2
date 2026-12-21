@@ -4,12 +4,13 @@ import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../../core/widgets.dart';
 
 /// Nguồn của giao dịch: ngân hàng / tiền mặt / ví / demo
 String sourceLabel(Json tx) => switch (tx['source']) {
-      'sepay' || 'email' => '🏦 Ngân hàng',
-      'demo' => '🧪 Demo',
-      _ => const {'momo': '📱 MoMo', 'zalopay': '📱 ZaloPay', 'other': '👛 Khác'}[tx['wallet']] ?? '💵 Tiền mặt',
+      'sepay' || 'email' => 'Ngân hàng',
+      'demo' => 'Demo',
+      _ => const {'momo': 'MoMo', 'zalopay': 'ZaloPay', 'other': 'Ví khác'}[tx['wallet']] ?? 'Tiền mặt',
     };
 
 extension on String {
@@ -28,8 +29,8 @@ class TxTile extends StatelessWidget {
     final pending = !income && tx['category_confirmed'] != true;
     final id = tx['category_id'];
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: Text(store.categoryIcon(id), style: const TextStyle(fontSize: 24)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: CategoryIcon(id),
       title: Text(
           [if (tx['counterparty'] != null) '${income ? 'Từ' : 'Cho'} ${tx['counterparty']}', tx['note'] ?? tx['raw_content']]
                   .whereType<String>()
@@ -39,7 +40,8 @@ class TxTile extends StatelessWidget {
           overflow: TextOverflow.ellipsis),
       subtitle: Text('${shortTime(tx['occurred_at'])} · ${pending ? 'chưa rõ nhóm' : store.categoryName(id)} · ${sourceLabel(tx)}',
           style: pending ? const TextStyle(color: attention) : null),
-      trailing: Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: income ? const TextStyle(color: good) : null),
+      // Số tiền to, rõ (spec 12); tiền vào màu xanh kèm dấu "+" nên không chỉ dựa vào màu
+      trailing: AmountText(tx['amount'], income: income),
       onTap: onTap,
     );
   }
@@ -101,22 +103,27 @@ class _EditSheetState extends State<_EditSheet> {
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Text('${income ? '+' : ''}${vnd(tx['amount'])}', style: Theme.of(context).textTheme.headlineSmall),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AmountText(tx['amount'], income: income, style: Theme.of(context).textTheme.headlineSmall),
+          ),
           Text('${shortTime(tx['occurred_at'])} · ${sourceLabel(tx)}'
               '${tx['counterparty'] != null ? '\n${income ? 'Từ' : 'Người nhận'}: ${tx['counterparty']}' : ''}'
               '${tx['raw_content'] != null ? '\nNội dung: ${tx['raw_content']}' : ''}'),
           const SizedBox(height: 12),
           if (!income) ...[
-            const Text('Khoản này thuộc nhóm nào?'),
+            Text('Khoản này thuộc nhóm nào?', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 4, children: [
+            Wrap(spacing: 8, runSpacing: 8, children: [
               for (final c in store.spendCategories)
                 ChoiceChip(
-                  label: Text('${c['icon']} ${c['name_vi']}'),
+                  avatar: Icon(categoryIconOf(c['id']), size: 18),
+                  label: Text(c['name_vi']),
                   selected: _category == c['id'],
                   onSelected: (_) => setState(() => _category = c['id']),
                 ),
             ]),
+            const SizedBox(height: 12),
           ],
           TextField(controller: _note, decoration: const InputDecoration(labelText: 'Ghi chú')),
           if (_error != null)

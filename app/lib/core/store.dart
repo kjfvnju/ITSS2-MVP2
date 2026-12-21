@@ -17,6 +17,9 @@ class Store extends ChangeNotifier {
 
   /// Khoản chi chưa rõ nhóm cũ nhất (thẻ "Khoản này thuộc nhóm nào?" ở Dashboard)
   Json? pending;
+
+  /// Lần tải gần nhất bị lỗi (mất mạng, server lỗi). Có số cũ thì vẫn hiện số cũ.
+  bool loadError = false;
   web.EventSource? _es;
   final _created = StreamController<Json>.broadcast();
   final _suggested = StreamController<Json>.broadcast();
@@ -54,10 +57,11 @@ class Store extends ChangeNotifier {
       summary = Json.from(r[0]);
       recent = List<Json>.from(r[1]);
       pending = (r[2] as List).isEmpty ? null : Json.from((r[2] as List).first);
-      notifyListeners();
+      loadError = false;
     } catch (_) {
-      // mất mạng: giữ số cũ, lần sau thử lại
+      loadError = true; // giữ số cũ (nếu có), Dashboard hiện nút Thử lại
     }
+    notifyListeners();
   }
 
   void start() {
@@ -86,6 +90,7 @@ class Store extends ChangeNotifier {
     summary = null;
     recent = [];
     pending = null;
+    loadError = false;
     notifyListeners();
   }
 }

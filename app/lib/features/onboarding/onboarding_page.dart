@@ -7,6 +7,7 @@ import '../../core/auth.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../../core/widgets.dart';
 
 /// S2 Thiết lập: ngày nhận tiền, ngân sách tháng, chia theo nhóm, đánh dấu cần thiết
 class OnboardingPage extends StatefulWidget {
@@ -22,7 +23,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
   final _amounts = <int, TextEditingController>{};
   final _essential = <int, bool>{};
   bool _loading = true;
-  String? _error;
+  String? _error; // lỗi khi lưu
+  String? _totalError; // lỗi ô tổng ngân sách, hiện ngay dưới ô
 
   int _n(TextEditingController? c) => int.tryParse(c?.text ?? '') ?? 0;
   int get _allocated => _amounts.values.fold(0, (a, c) => a + _n(c));
@@ -49,7 +51,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Future<void> _save() async {
     final total = _n(_total) > 0 ? _n(_total) : _allocated; // để trống tổng → lấy tổng các nhóm
-    if (total <= 0) return setState(() => _error = 'Nhập ngân sách tháng nhé');
+    if (total <= 0) return setState(() => _totalError = 'Nhập ngân sách tháng nhé');
     try {
       await api('PATCH', '/api/me', {'monthly_income_day': _incomeDay});
       await api('PUT', '/api/budgets', {
@@ -88,21 +90,31 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 controller: _total,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(labelText: 'Tổng ngân sách tháng', suffixText: 'đ'),
-                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Tổng ngân sách tháng',
+                  suffixText: 'đ',
+                  errorText: _totalError,
+                  helperText: total > 0 ? '= ${vnd(total)}' : null,
+                ),
+                onChanged: (_) => setState(() => _totalError = null),
               ),
               const SizedBox(height: 24),
               Text('Chia theo nhóm', style: text.titleMedium),
-              Text('Đã chia ${vnd(_allocated)}${total > 0 ? ' / ${vnd(total)}' : ''}',
+              // Chia quá tổng: nói bằng chữ, không chỉ đổi màu
+              Text(
+                  'Đã chia ${vnd(_allocated)}${total > 0 ? ' / ${vnd(total)}' : ''}'
+                  '${total > 0 && _allocated > total ? ' (nhiều hơn tổng ${vnd(_allocated - total)})' : ''}',
                   style: TextStyle(color: total > 0 && _allocated > total ? attention : null)),
-              const Text('"Cần thiết" = khoản khó cắt (ăn, ở, đi lại). App luôn giữ phần này khi tính tiền an toàn mỗi ngày.',
-                  style: TextStyle(fontSize: 12)),
+              Text('"Cần thiết" = khoản khó cắt (ăn, ở, đi lại). App luôn giữ phần này khi tính tiền an toàn mỗi ngày.',
+                  style: text.bodySmall),
               const SizedBox(height: 8),
               for (final c in store.budgetCategories)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(children: [
-                    Expanded(child: Text('${c['icon']} ${c['name_vi']}')),
+                    CategoryIcon(c['id'], size: 32),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(c['name_vi'])),
                     SizedBox(
                       width: 110,
                       child: TextField(

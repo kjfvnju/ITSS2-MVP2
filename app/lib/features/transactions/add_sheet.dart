@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api.dart';
+import '../../core/format.dart';
 import '../../core/store.dart';
+import '../../core/widgets.dart';
 
 /// Nhập nhanh tiền mặt / ví điện tử, ≤ 3 thao tác: số tiền → (ghi chú) → Lưu (spec 11.3)
 Future<void> showAddSheet(BuildContext context) =>
@@ -29,7 +31,8 @@ class _AddSheetState extends State<AddSheet> {
   bool _addToBudget = true;
   int? _budgetCategory; // null = cộng vào ngân sách tháng chung
   bool _busy = false;
-  String? _error;
+  String? _error; // lỗi khi lưu (mạng, server): hiện cạnh nút Lưu
+  String? _amountError; // lỗi ô số tiền: hiện ngay dưới ô
   Timer? _debounce;
 
   @override
@@ -54,7 +57,7 @@ class _AddSheetState extends State<AddSheet> {
 
   Future<void> _save() async {
     final amount = int.tryParse(_amount.text);
-    if (amount == null || amount <= 0) return setState(() => _error = 'Nhập số tiền nhé');
+    if (amount == null || amount <= 0) return setState(() => _amountError = 'Nhập số tiền nhé');
     setState(() => _busy = true);
     try {
       await api('POST', '/api/transactions', {
@@ -88,8 +91,8 @@ class _AddSheetState extends State<AddSheet> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           SegmentedButton<bool>(
             segments: const [
-              ButtonSegment(value: false, label: Text('💸 Tiền ra')),
-              ButtonSegment(value: true, label: Text('💰 Tiền vào')),
+              ButtonSegment(value: false, icon: Icon(Icons.arrow_upward), label: Text('Tiền ra')),
+              ButtonSegment(value: true, icon: Icon(Icons.arrow_downward), label: Text('Tiền vào')),
             ],
             selected: {_income},
             showSelectedIcon: false,
@@ -102,12 +105,24 @@ class _AddSheetState extends State<AddSheet> {
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             style: Theme.of(context).textTheme.headlineSmall,
-            decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
+            decoration: InputDecoration(
+              labelText: 'Số tiền',
+              suffixText: 'đ',
+              errorText: _amountError,
+              helperText: (int.tryParse(_amount.text) ?? 0) > 0 ? '= ${vnd(int.parse(_amount.text))}' : null,
+            ),
+            onChanged: (_) => setState(() => _amountError = null),
           ),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
             for (final k in [10, 20, 50, 100])
-              ActionChip(label: Text('${k}k'), onPressed: () => _amount.text = '${k * 1000}'),
+              ActionChip(
+                label: Text('${k}k'),
+                onPressed: () => setState(() {
+                  _amount.text = '${k * 1000}';
+                  _amountError = null;
+                }),
+              ),
           ]),
           TextField(
             controller: _note,
@@ -122,7 +137,8 @@ class _AddSheetState extends State<AddSheet> {
             Wrap(spacing: 8, runSpacing: 4, children: [
               for (final c in store.budgetCategories)
                 ChoiceChip(
-                  label: Text('${c['icon']} ${c['name_vi']}'),
+                  avatar: Icon(categoryIconOf(c['id']), size: 18),
+                  label: Text(c['name_vi']),
                   selected: _category == c['id'],
                   onSelected: (_) => setState(() {
                     _category = c['id'];
@@ -151,7 +167,7 @@ class _AddSheetState extends State<AddSheet> {
                 items: [
                   const DropdownMenuItem(value: null, child: Text('Chỉ ngân sách chung')),
                   for (final c in store.budgetCategories)
-                    DropdownMenuItem(value: c['id'] as int, child: Text('${c['icon']} ${c['name_vi']}')),
+                    DropdownMenuItem(value: c['id'] as int, child: Text(c['name_vi'])),
                 ],
                 onChanged: (v) => _budgetCategory = v,
               ),

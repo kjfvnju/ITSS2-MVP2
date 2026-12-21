@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -8,10 +6,11 @@ import '../../core/auth.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../../core/widgets.dart';
 import '../transactions/add_sheet.dart';
 import '../transactions/tx_widgets.dart';
 
-/// S3 Dashboard (spec 12)
+/// S3 Dashboard (spec 12). Thứ bậc: số còn lại → hành động nhanh → việc cần xem → theo nhóm → gần đây.
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
@@ -28,17 +27,19 @@ class HomePage extends StatelessWidget {
                     icon: const Icon(Icons.science_outlined),
                     onPressed: () => context.go('/demo')),
             ]),
-            floatingActionButton: FloatingActionButton(
-              tooltip: 'Ghi nhanh',
+            floatingActionButton: FloatingActionButton.extended(
               onPressed: () => showAddSheet(context),
-              child: const Icon(Icons.add),
+              icon: const Icon(Icons.add),
+              label: const Text('Ghi nhanh'),
             ),
             body: s == null
-                ? const Center(child: CircularProgressIndicator())
+                ? (store.loadError
+                    ? Center(child: ErrorRetry(onRetry: store.refresh))
+                    : const Center(child: CircularProgressIndicator()))
                 : RefreshIndicator(
                     onRefresh: store.refresh,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 104), // chừa chỗ cho nút Ghi nhanh
                       children: _content(context, s),
                     ),
                   ),
@@ -47,129 +48,178 @@ class HomePage extends StatelessWidget {
       );
 
   List<Widget> _content(BuildContext context, Json s) {
-    final text = Theme.of(context).textTheme;
-    final num total = s['budget_total'], remaining = s['remaining_month'];
     final cats = List<Json>.from(s['categories']);
     final warn = cats.where((c) => c['status'] != 'ok').toList();
-    return [
+    final todo = <Widget>[
       if (_remind(s)) _reminder(context),
-      if (total == 0)
-        Card(
-          child: ListTile(
-            leading: const Text('🌱', style: TextStyle(fontSize: 28)),
-            title: const Text('Đặt ngân sách tháng để app tính giúp bạn nhé'),
-            trailing: FilledButton(onPressed: () => context.go('/onboarding'), child: const Text('Bắt đầu')),
-          ),
-        ),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(total == 0 ? 'Đã chi tháng này' : 'Còn lại tháng này', style: text.titleSmall),
-            const SizedBox(height: 4),
-            if (total == 0)
-              Text(vnd(s['spent_month']), style: text.displaySmall)
-            else if (remaining >= 0)
-              Text(vnd(remaining), style: text.displaySmall?.copyWith(color: good, fontWeight: FontWeight.w600))
-            else // spec 13: không hiện số âm đỏ
-              Text('Vượt ${vnd(remaining)} so với kế hoạch', style: text.titleLarge?.copyWith(color: attention)),
-            if (total > 0) Text('Đã chi ${vnd(s['spent_month'])} / ${vnd(total)}'),
-          ]),
-        ),
-      ),
-      Row(children: [
-        Expanded(child: _stat(context, '🛡️ An toàn mỗi ngày', vnd(s['safe_per_day']), 'còn ${s['days_left']} ngày tới kỳ nhận tiền')),
-        Expanded(child: _stat(context, '📅 Tuần này đã chi', vnd(s['spent_week']), 'từ thứ Hai')),
-      ]),
       if (warn.isNotEmpty) _warning(context, warn),
       if (store.pending != null) _PendingCard(tx: store.pending!),
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: OutlinedButton.icon(
-          icon: const Text('🌿'),
-          label: const Text('Mình vừa có khoản chi bất ngờ'),
-          onPressed: () => context.go('/quick-check'),
+    ];
+    return [
+      if (store.loadError)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 4),
+          child: Text('Đang hiện số liệu lần trước, chưa cập nhật được.', style: TextStyle(fontSize: 12, color: inkMuted)),
         ),
-      ),
-      Card(
-        child: ListTile(
-          leading: const Text('📊', style: TextStyle(fontSize: 24)),
-          title: const Text('Biểu đồ & tổng kết'),
-          subtitle: const Text('Chi theo nhóm, theo ngày, tổng kết tuần'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.go('/stats'),
+      _hero(context, s),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.eco_outlined, size: 20),
+            label: const Text('Khoản chi bất ngờ', overflow: TextOverflow.ellipsis),
+            onPressed: () => context.go('/quick-check'),
+          ),
         ),
-      ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.bar_chart, size: 20),
+            label: const Text('Biểu đồ', overflow: TextOverflow.ellipsis),
+            onPressed: () => context.go('/stats'),
+          ),
+        ),
+      ]),
+      if (todo.isNotEmpty) ...[const SectionHeader('Cần bạn xem'), ...todo],
       if (cats.isNotEmpty) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 16, 0, 0),
-          child: Row(children: [
-            Expanded(child: Text('Theo nhóm', style: text.titleMedium)),
-            TextButton(onPressed: () => context.go('/budget'), child: const Text('Ngân sách')),
-          ]),
+        SectionHeader('Theo nhóm', action: 'Ngân sách', onAction: () => context.go('/budget')),
+        Card(
+          child: Column(children: [for (final c in cats) _categoryRow(context, c)]),
         ),
-        for (final c in cats) _categoryBar(context, c),
       ],
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 16, 0, 8),
-        child: Text('Gần đây', style: text.titleMedium),
-      ),
+      SectionHeader('Gần đây', action: store.recent.isEmpty ? null : 'Xem tất cả', onAction: () => context.go('/transactions')),
       if (store.recent.isEmpty)
-        const Padding(padding: EdgeInsets.all(16), child: Text('Chưa có khoản nào. Bấm + để ghi khoản đầu tiên.')),
-      for (final tx in store.recent) TxTile(tx: tx, onTap: () => showEditSheet(context, tx)),
+        const EmptyState(icon: Icons.receipt_long_outlined, message: 'Chưa có khoản nào. Bấm "Ghi nhanh" để ghi khoản đầu tiên.')
+      else
+        Card(
+          child: Column(children: [for (final tx in store.recent) TxTile(tx: tx, onTap: () => showEditSheet(context, tx))]),
+        ),
     ];
   }
 
-  /// Nhóm sắp vượt / đã vượt: màu cam, lời nhẹ nhàng, có nút "Điều chỉnh" (spec 13)
+  /// Số quan trọng nhất: còn lại tháng này (hoặc đã chi, khi chưa đặt ngân sách) + 2 số phụ
+  Widget _hero(BuildContext context, Json s) {
+    final text = Theme.of(context).textTheme;
+    final num total = s['budget_total'], remaining = s['remaining_month'];
+    final heroLabel = total == 0 ? 'Đã chi tháng này' : 'Còn lại tháng này';
+    final heroValue = total == 0 ? s['spent_month'] : remaining;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Semantics(
+            label: remaining < 0 && total > 0
+                ? 'Tháng này vượt ${vnd(remaining)} so với kế hoạch'
+                : '$heroLabel ${vnd(heroValue)}',
+            excludeSemantics: true,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(heroLabel, style: text.bodyMedium?.copyWith(color: inkMuted)),
+              const SizedBox(height: 4),
+              if (total > 0 && remaining < 0) // spec 13: không hiện số âm, không đỏ
+                Text('Vượt ${vnd(remaining)} so với kế hoạch', style: text.titleLarge?.copyWith(color: attention))
+              else
+                Text(vnd(heroValue), style: text.displaySmall?.copyWith(color: total == 0 ? ink : good)),
+            ]),
+          ),
+          if (total > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: progressBar(total, s['spent_month'], s['status']),
+            ),
+          if (total > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Đã chi ${vnd(s['spent_month'])} / ${vnd(total)}', style: text.bodySmall),
+            ),
+          if (total == 0) ...[
+            const SizedBox(height: 8),
+            Text('Đặt ngân sách tháng để app tính giúp bạn còn lại bao nhiêu.', style: text.bodySmall),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: () => context.go('/onboarding'), child: const Text('Đặt ngân sách')),
+          ],
+          const Divider(height: 24),
+          Row(children: [
+            Expanded(child: _stat(context, 'An toàn mỗi ngày', vnd(s['safe_per_day']), 'còn ${s['days_left']} ngày tới kỳ nhận tiền')),
+            const SizedBox(width: 12),
+            Expanded(child: _stat(context, 'Tuần này đã chi', vnd(s['spent_week']), 'từ thứ Hai')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stat(BuildContext context, String label, String value, String sub) {
+    final text = Theme.of(context).textTheme;
+    return Semantics(
+      label: '$label $value, $sub',
+      excludeSemantics: true,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: text.bodySmall),
+        Text(value, style: text.titleLarge),
+        Text(sub, style: text.bodySmall),
+      ]),
+    );
+  }
+
+  /// Nhóm sắp vượt / đã vượt: nền cam nhạt, chữ đậm, có nút "Điều chỉnh" (spec 13)
   Widget _warning(BuildContext context, List<Json> warn) => Card(
-        color: attention.withValues(alpha: 0.12),
+        color: attentionSoft,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (final c in warn)
               Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(c['status'] == 'over'
-                    ? '${store.categoryIcon(c['category_id'])} ${store.categoryName(c['category_id'])} đã hơi vượt dự kiến '
-                        '${vnd(c['spent'] - c['budget'])}'
-                    : '${store.categoryIcon(c['category_id'])} ${store.categoryName(c['category_id'])} sắp chạm hạn mức, '
-                        'còn ${vnd(c['remaining'])}'),
+                padding: const EdgeInsets.only(bottom: 4, right: 8),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: ExcludeSemantics(child: Icon(Icons.info_outline, size: 18, color: attention)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      c['status'] == 'over'
+                          ? '${store.categoryName(c['category_id'])} đã hơi vượt dự kiến ${vnd(c['spent'] - c['budget'])}'
+                          : '${store.categoryName(c['category_id'])} sắp chạm hạn mức, còn ${vnd(c['remaining'])}',
+                      style: const TextStyle(color: attention),
+                    ),
+                  ),
+                ]),
               ),
             Row(mainAxisAlignment: MainAxisAlignment.end, children: [
               TextButton(onPressed: () => context.go('/quick-check'), child: const Text('Đánh giá nhanh')),
-              FilledButton.tonal(onPressed: () => context.go('/budget'), child: const Text('Điều chỉnh')),
+              TextButton(onPressed: () => context.go('/budget'), child: const Text('Điều chỉnh')),
             ]),
           ]),
         ),
       );
 
-  Widget _stat(BuildContext context, String label, String value, String sub) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: Theme.of(context).textTheme.labelLarge),
-            Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
-            Text(sub, style: Theme.of(context).textTheme.bodySmall),
-          ]),
-        ),
-      );
-
-  Widget _categoryBar(BuildContext context, Json c) {
+  Widget _categoryRow(BuildContext context, Json c) {
     final num budget = c['budget'], spent = c['spent'];
-    return InkWell( // chạm → lịch sử của nhóm này (spec 12)
-      onTap: () => context.go('/transactions?category_id=${c['category_id']}'),
+    final name = store.categoryName(c['category_id']);
+    return InkWell(
+      onTap: () => context.go('/transactions?category_id=${c['category_id']}'), // chạm → lịch sử nhóm này
       child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text('${store.categoryIcon(c['category_id'])} ${store.categoryName(c['category_id'])}')),
-          Text(budget > 0 ? '${vnd(spent)} / ${vnd(budget)}' : '${vnd(spent)} · chưa đặt ngân sách',
-              style: Theme.of(context).textTheme.bodySmall),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(children: [
+          CategoryIcon(c['category_id']),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(name, style: Theme.of(context).textTheme.titleSmall, overflow: TextOverflow.ellipsis)),
+                if (budget > 0) StatusPill(c['status']),
+              ]),
+              const SizedBox(height: 6),
+              progressBar(budget, spent, c['status']),
+              const SizedBox(height: 4),
+              Text(budget > 0 ? 'Đã chi ${vnd(spent)} / ${vnd(budget)}' : 'Đã chi ${vnd(spent)}',
+                  style: Theme.of(context).textTheme.bodySmall),
+            ]),
+          ),
         ]),
-        const SizedBox(height: 4),
-        progressBar(budget, spent, c['status']),
-      ]),
-    ));
+      ),
+    );
   }
 
   /// Nhắc ghi chép (No.19): đã bật, hôm nay chưa ghi khoản nào, đã tới giờ hẹn. Chỉ một dòng, không trách móc.
@@ -182,24 +232,15 @@ class HomePage extends StatelessWidget {
   }
 
   Widget _reminder(BuildContext context) => Card(
-        color: primary.withValues(alpha: 0.08),
+        color: primarySoft,
         child: ListTile(
-          leading: const Text('📝', style: TextStyle(fontSize: 24)),
+          leading: const ExcludeSemantics(child: Icon(Icons.edit_note, color: primary)),
           title: const Text('Hôm nay có khoản nào cần ghi không?'),
           subtitle: const Text('Ghi một chút thôi cũng được, không có thì bỏ qua nhé.'),
           trailing: TextButton(onPressed: () => showAddSheet(context), child: const Text('Ghi')),
         ),
       );
 }
-
-/// Thanh đã chi / hạn mức. Xanh lúc bình thường, cam khi sắp vượt / đã vượt / chưa đặt hạn mức.
-Widget progressBar(num budget, num spent, String? status) => LinearProgressIndicator(
-      value: budget > 0 ? min(1, spent / budget) : 1,
-      color: status == 'ok' && budget > 0 ? good : attention,
-      backgroundColor: Colors.black12,
-      minHeight: 6,
-      borderRadius: BorderRadius.circular(3),
-    );
 
 /// "Khoản này thuộc nhóm nào?" – một chạm là xong (spec 11.2)
 class _PendingCard extends StatelessWidget {
@@ -216,20 +257,32 @@ class _PendingCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('🤔 Khoản này thuộc nhóm nào?', style: Theme.of(context).textTheme.titleSmall),
-            Text('${vnd(tx['amount'])} · ${tx['note'] ?? tx['raw_content'] ?? ''} · ${shortTime(tx['occurred_at'])}'),
-            if (store.summary!['pending_count'] > 1)
-              Text('còn ${store.summary!['pending_count'] - 1} khoản khác', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 4, children: [
-              for (final c in store.budgetCategories)
-                ActionChip(label: Text('${c['icon']} ${c['name_vi']}'), onPressed: () => _pick(context, c['id'])),
-            ]),
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const ExcludeSemantics(child: Icon(Icons.help_outline, color: primary)),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Khoản này thuộc nhóm nào?', style: text.titleSmall)),
           ]),
-        ),
-      );
+          const SizedBox(height: 4),
+          Text('${vnd(tx['amount'])} · ${tx['note'] ?? tx['raw_content'] ?? ''} · ${shortTime(tx['occurred_at'])}'),
+          if (store.summary!['pending_count'] > 1)
+            Text('còn ${store.summary!['pending_count'] - 1} khoản khác', style: text.bodySmall),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in store.budgetCategories)
+              ActionChip(
+                avatar: Icon(categoryIconOf(c['id']), size: 18, color: primary),
+                label: Text(c['name_vi']),
+                onPressed: () => _pick(context, c['id']),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
 }

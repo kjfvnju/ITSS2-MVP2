@@ -6,7 +6,7 @@ import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
-import '../dashboard/home_page.dart';
+import '../../core/widgets.dart';
 
 /// Ngân sách: còn lại theo tuần / tháng từng nhóm, chuyển hạn mức giữa các nhóm (spec 9.2)
 class BudgetPage extends StatefulWidget {
@@ -31,9 +31,19 @@ class _BudgetPageState extends State<BudgetPage> {
           listenable: store,
           builder: (context, _) {
             final s = store.summary;
-            if (s == null) return const Center(child: CircularProgressIndicator());
+            if (s == null) {
+              return Center(child: store.loadError ? ErrorRetry(onRetry: store.refresh) : const CircularProgressIndicator());
+            }
             final cats = List<Json>.from(s['categories']).where((c) => c['budget'] > 0 || c['spent'] > 0).toList();
             final p = _week ? 'week_' : '';
+            if (cats.isEmpty) {
+              return EmptyState(
+                icon: Icons.savings_outlined,
+                message: 'Chưa đặt ngân sách. Đặt hạn mức cho từng nhóm để app theo dõi giúp bạn nhé.',
+                action: 'Đặt ngân sách',
+                onAction: () => context.go('/onboarding'),
+              );
+            }
             return ListView(padding: const EdgeInsets.all(16), children: [
               SegmentedButton<bool>(
                 segments: const [
@@ -45,14 +55,17 @@ class _BudgetPageState extends State<BudgetPage> {
                 onSelectionChanged: (v) => setState(() => _week = v.first),
               ),
               if (_week)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Hạn mức tuần = hạn mức tháng chia theo số ngày, tính từ thứ Hai.', style: TextStyle(fontSize: 12)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Hạn mức tuần = hạn mức tháng chia theo số ngày, tính từ thứ Hai.',
+                      style: Theme.of(context).textTheme.bodySmall),
                 ),
               const SizedBox(height: 8),
-              if (cats.isEmpty)
-                const Padding(padding: EdgeInsets.all(16), child: Text('Chưa đặt ngân sách. Bấm "Sửa hạn mức" để bắt đầu nhé.')),
-              for (final c in cats) _row(context, c, c['${p}budget'], c['${p}spent'], c['${p}remaining'], c['${p}status']),
+              Card(
+                child: Column(children: [
+                  for (final c in cats) _row(context, c, c['${p}budget'], c['${p}spent'], c['${p}remaining'], c['${p}status']),
+                ]),
+              ),
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 icon: const Icon(Icons.swap_horiz),
@@ -64,28 +77,40 @@ class _BudgetPageState extends State<BudgetPage> {
         ),
       );
 
-  Widget _row(BuildContext context, Json c, num budget, num spent, num remaining, String status) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
+  Widget _row(BuildContext context, Json c, num budget, num spent, num remaining, String status) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        CategoryIcon(c['category_id']),
+        const SizedBox(width: 12),
+        Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(
-                child: Text('${store.categoryIcon(c['category_id'])} ${store.categoryName(c['category_id'])}'
-                    '${c['is_essential'] == true ? ' · cần thiết' : ''}'),
+                child: Text(store.categoryName(c['category_id']), style: text.titleSmall, overflow: TextOverflow.ellipsis),
               ),
-              Text(
-                budget == 0 ? 'chưa đặt' : remaining >= 0 ? 'còn ${vnd(remaining)}' : 'vượt ${vnd(remaining)}',
-                style: TextStyle(
-                    fontWeight: FontWeight.w600, fontSize: 16, color: budget > 0 && status == 'ok' ? good : attention),
-              ),
+              if (budget > 0)
+                Text(remaining >= 0 ? 'còn ${vnd(remaining)}' : 'vượt ${vnd(remaining)}',
+                    style: text.titleSmall?.copyWith(color: status == 'ok' ? good : attention)),
             ]),
-            const SizedBox(height: 6),
+            if (c['is_essential'] == true || budget > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Wrap(spacing: 8, runSpacing: 4, children: [
+                  if (budget > 0) StatusPill(status),
+                  if (c['is_essential'] == true) Text('Cần thiết', style: text.labelMedium),
+                ]),
+              ),
+            const SizedBox(height: 8),
             progressBar(budget, spent, status),
             const SizedBox(height: 4),
-            Text('Đã chi ${vnd(spent)}${budget > 0 ? ' / ${vnd(budget)}' : ''}', style: Theme.of(context).textTheme.bodySmall),
+            Text('Đã chi ${vnd(spent)}${budget > 0 ? ' / ${vnd(budget)}' : ''}', style: text.bodySmall),
           ]),
         ),
-      );
+      ]),
+    );
+  }
 
   Future<void> _transfer(BuildContext context, List<Json> cats) async {
     final done = await showDialog<bool>(context: context, builder: (_) => _TransferDialog(cats: cats));
@@ -104,11 +129,22 @@ class _TransferDialog extends StatefulWidget {
 class _TransferDialogState extends State<_TransferDialog> {
   int? _from, _to;
   final _amount = TextEditingController();
-  String? _error;
+  // Lỗi gắn với từng ô (hiện ngay dưới ô); _error: lỗi khi gửi (vd không đủ hạn mức)
+  String? _fromError, _toError, _amountError, _error;
 
   Future<void> _save() async {
     final amount = int.tryParse(_amount.text) ?? 0;
-    if (_from == null || _to == null || amount <= 0) return setState(() => _error = 'Chọn 2 nhóm và nhập số tiền nhé');
+    setState(() {
+      _fromError = _from == null ? 'Chọn nhóm lấy bớt' : null;
+      _toError = _to == null
+          ? 'Chọn nhóm thêm vào'
+          : _to == _from
+              ? 'Chọn nhóm khác với nhóm lấy bớt'
+              : null;
+      _amountError = amount <= 0 ? 'Nhập số tiền nhé' : null;
+      _error = null;
+    });
+    if (_fromError != null || _toError != null || _amountError != null) return;
     try {
       await api('POST', '/api/budgets/transfer', {'from': _from, 'to': _to, 'amount': amount});
       if (mounted) Navigator.pop(context, true);
@@ -120,36 +156,57 @@ class _TransferDialogState extends State<_TransferDialog> {
   @override
   Widget build(BuildContext context) {
     final from = widget.cats.where((c) => c['budget'] > 0);
+    final amount = int.tryParse(_amount.text) ?? 0;
     return AlertDialog(
       title: const Text('Chuyển hạn mức'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        DropdownButtonFormField<int>(
-          decoration: const InputDecoration(labelText: 'Lấy bớt từ nhóm'),
-          items: [
-            for (final c in from)
-              DropdownMenuItem(
-                value: c['category_id'] as int,
-                child: Text('${store.categoryName(c['category_id'])} (còn ${vnd(c['remaining'] > 0 ? c['remaining'] : 0)})'),
-              ),
-          ],
-          onChanged: (v) => _from = v,
-        ),
-        DropdownButtonFormField<int>(
-          decoration: const InputDecoration(labelText: 'Thêm cho nhóm'),
-          items: [
-            for (final c in store.budgetCategories)
-              DropdownMenuItem(value: c['id'] as int, child: Text('${c['icon']} ${c['name_vi']}')),
-          ],
-          onChanged: (v) => _to = v,
-        ),
-        TextField(
-          controller: _amount,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: const InputDecoration(labelText: 'Số tiền', suffixText: 'đ'),
-        ),
-        if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: attention))),
-      ]),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            decoration: InputDecoration(labelText: 'Lấy bớt từ nhóm', errorText: _fromError),
+            items: [
+              for (final c in from)
+                DropdownMenuItem(
+                  value: c['category_id'] as int,
+                  child: Text('${store.categoryName(c['category_id'])} (còn ${vnd(c['remaining'] > 0 ? c['remaining'] : 0)})',
+                      overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => setState(() {
+              _from = v;
+              _fromError = null;
+            }),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            decoration: InputDecoration(labelText: 'Thêm cho nhóm', errorText: _toError),
+            items: [
+              for (final c in store.budgetCategories)
+                DropdownMenuItem(value: c['id'] as int, child: Text(c['name_vi'], overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() {
+              _to = v;
+              _toError = null;
+            }),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _amount,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText: 'Số tiền',
+              suffixText: 'đ',
+              errorText: _amountError,
+              helperText: amount > 0 ? '= ${vnd(amount)}' : null,
+            ),
+            onChanged: (_) => setState(() => _amountError = null),
+          ),
+          if (_error != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: attention))),
+        ]),
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Thôi')),
         FilledButton(onPressed: _save, child: const Text('Chuyển')),

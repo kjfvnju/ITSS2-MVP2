@@ -4,6 +4,8 @@ import '../../core/api.dart';
 import '../../core/format.dart';
 import '../../core/store.dart';
 import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import 'add_sheet.dart';
 import 'tx_widgets.dart';
 
 /// S4 Lịch sử: lọc tuần / tháng / nhóm, tổng tiền của bộ lọc, sửa nhóm và ghi chú (spec 12)
@@ -83,9 +85,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Lịch sử')),
       body: Column(children: [
+        // 2 hàng để vừa khổ 360px: kỳ (Tuần/Tháng/Tất cả) rồi nhóm
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'week', label: Text('Tuần')),
@@ -99,21 +102,27 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 _load();
               },
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: DropdownButton<int?>(
-                isExpanded: true,
-                value: _category,
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('Mọi nhóm')),
-                  for (final c in store.categories)
-                    DropdownMenuItem(value: c['id'] as int, child: Text('${c['icon']} ${c['name_vi']}')),
-                ],
-                onChanged: (v) {
-                  _category = v;
-                  _load();
-                },
-              ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int?>(
+              initialValue: _category,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Nhóm', isDense: true),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('Mọi nhóm')),
+                for (final c in store.categories)
+                  DropdownMenuItem(
+                    value: c['id'] as int,
+                    child: Row(children: [
+                      Icon(categoryIconOf(c['id']), size: 18, color: primary),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(c['name_vi'], overflow: TextOverflow.ellipsis)),
+                    ]),
+                  ),
+              ],
+              onChanged: (v) {
+                _category = v;
+                _load();
+              },
             ),
           ]),
         ),
@@ -123,15 +132,20 @@ class _TransactionsPageState extends State<TransactionsPage> {
             child: ListTile(
               title: Text(_category == null ? 'Đã chi $period' : '${store.categoryName(_category)} $period'),
               subtitle: Text('${s['count']} khoản${s['total_in'] > 0 ? ' · tiền vào ${vnd(s['total_in'])}' : ''}'),
-              trailing: Text(vnd(s['total_out']),
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+              trailing: AmountText(s['total_out'], style: Theme.of(context).textTheme.titleLarge),
             ),
           ),
         Expanded(
-          child: ListView(padding: const EdgeInsets.all(12), children: [
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
             if (!_loading && _items.isEmpty)
-              const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('Chưa có khoản nào.'))),
-            for (final tx in _items) TxTile(tx: tx, onTap: () => showEditSheet(context, tx)),
+              EmptyState(
+                icon: Icons.receipt_long_outlined,
+                message: 'Chưa có khoản nào trong khoảng này.',
+                action: 'Ghi nhanh',
+                onAction: () => showAddSheet(context),
+              ),
+            if (_items.isNotEmpty)
+              Card(child: Column(children: [for (final tx in _items) TxTile(tx: tx, onTap: () => showEditSheet(context, tx))])),
             if (_hasMore) TextButton(onPressed: _loading ? null : () => _load(more: true), child: const Text('Xem thêm')),
             if (_loading)
               const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(color: primary))),
