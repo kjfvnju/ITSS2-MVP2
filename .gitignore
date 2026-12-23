@@ -1,4 +1,5 @@
 .env
+.env.bak*
 backup.log
 deploy.log
 node_modules/
