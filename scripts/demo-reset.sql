@@ -7,7 +7,7 @@
 -- Trạng thái sau khi chạy:
 --   tiền vào tháng này 3.500.000, đã chi 2.600.000 → còn 900.000đ; 10 ngày nữa nhận tiền; chưa có khoản sửa xe
 --   nhóm "cần thiết" duy nhất còn dư: Nhà ở & điện nước 100.000 (tiền điện chưa đóng)
---   không nhóm nào chạm 80% hạn mức (không hiện cảnh báo); Ăn uống chi nhiều nhất tháng (ăn ngoài)
+--   6 nhóm đều có hạn mức, không nhóm nào chạm 80% (không hiện cảnh báo); Ăn uống chi nhiều nhất tháng (ăn ngoài)
 --   13 khoản chi, trung bình 200.000 → khoản 500.000 không bị coi là "bất thường" nên app không tự nhảy sang Đánh giá nhanh
 -- Sau Bước 1 (Demo: Tiền ra 500000, nội dung "SUA XE MAY", rồi chọn Đi lại): Đánh giá nhanh = 400.000 / 100.000 / 300.000,
 -- 30.000đ mỗi ngày. Bước 5: gõ "mua rau" → app chọn sẵn Ăn uống (quy tắc đã học "rau").
@@ -39,11 +39,14 @@ update users set monthly_income_day = extract(day from (select today from demo_c
                  demo_mode = true, reminder_enabled = false, exclude_topup = false
 where id = (select uid from demo_ctx);
 
--- Ngân sách tháng: chỉ "Nhà ở & điện nước" là cần thiết. Đi lại không đặt hạn mức → 500k sửa xe không gây cảnh báo.
+-- Ngân sách tháng: chia đủ 3.500.000 cho 6 nhóm, nhóm nào cũng dưới 80% (kể cả Ăn uống sau khi thêm 30k tiền rau).
+-- Chỉ "Nhà ở & điện nước" là cần thiết, nếu không "Khoản cần thiết còn lại" sẽ khác 100.000.
+-- Sau khi chọn Đi lại cho khoản sửa xe, Đi lại sẽ hiện "hơi vượt dự kiến" (650k / 200k).
 insert into budgets (user_id, month, category_id, amount, is_essential)
 select d.uid, d.month_start, c.id, x.amount, x.essential
 from demo_ctx d
-cross join (values (null::text, 3500000, false), ('food', 1600000, false), ('rent', 400000, true), ('fun', 500000, false))
+cross join (values (null::text, 3500000, false), ('food', 1500000, false), ('rent', 400000, true), ('transport', 200000, false),
+                    ('study', 350000, false), ('shopping', 700000, false), ('fun', 350000, false))
   as x(code, amount, essential)
 left join categories c on c.code = x.code;
 
